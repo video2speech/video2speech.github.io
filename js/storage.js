@@ -114,6 +114,13 @@ V2S.storage = (() => {
     return transact(videoDb, ['progress'], 'readwrite', tx => { tx.objectStore('progress').delete(key); });
   }
 
+  // Progress in the version a set replaced (`carryFrom`, owner 2026-12-06: v3.4 -> v4): the
+  // page carries it over when it loads the set (sentences.carry), so no fresh record first.
+  async function hasCarry(participantId, setKey) {
+    const spec = (cfg.SETS[setKey] || {}).carryFrom;
+    return Boolean(spec && await getProgress(progressKey(participantId, spec.key)));
+  }
+
   // Progress the legacy recorder left on this device, if nobody has claimed it yet.
   async function findUnclaimedLegacyProgress(setKey) {
     if (await getSetting(`legacyClaimedBy:${setKey}`)) return null;
@@ -503,6 +510,7 @@ V2S.storage = (() => {
     getProgress,
     deleteProgress,
     findUnclaimedLegacyProgress,
+    hasCarry,
     createParticipantProgress,
     saveParticipantProgress,
     commitTake,

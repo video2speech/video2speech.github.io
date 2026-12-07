@@ -239,13 +239,16 @@ V2S.session = (() => {
       : ctx.setKey === cfg.RAINBOW.key ? copy.record.doneRainbow
       : copy.record.doneAll(position(lastAccepted.index).blocks);
     const passageAhead = kind === 'all' && V2S.sentences.hasRainbow(ctx.setKey) && ctx.progress.rainbow !== 'done';
+    // The very end (Finish): the last sentence of Open. After Basic comes the passage (or,
+    // read earlier, Open), and after the passage the next set (owner, 2026-12-05): Continue.
+    const last = kind === 'all' && !passageAhead && ctx.setKey !== cfg.RAINBOW.key && ctx.setKey !== cfg.FLOW.basic;
     return {
       state: 'ready',
       saved: false,
       status: '',
       sentence: lastAccepted.sentence,
       where: { ...whereView(lastAccepted.index), progress: 1 },
-      main: { label: kind === 'part' ? copy.record.toBreakShort : kind === 'all' && !passageAhead ? copy.record.toAllDone : copy.record.toNext, icon: 'next', disabled: false },
+      main: { label: kind === 'part' ? copy.record.toBreakShort : last ? copy.record.toAllDone : copy.record.toNext, icon: 'next', disabled: false },
       redo: { visible: true, label: copy.record.redo, caption: copy.record.redoCaption(lastAccepted.sentence) },
       message: null,
       coach: coach ? { ack: null, action: '', detail: '' } : null,
@@ -255,7 +258,7 @@ V2S.session = (() => {
         keys: k,
         head: title,
         label: '',
-        key: k ? 'Space' : (kind === 'part' ? copy.record.toBreakShort : kind === 'all' && !passageAhead ? copy.record.toAllDone : copy.record.toNext),
+        key: k ? 'Space' : (kind === 'part' ? copy.record.toBreakShort : last ? copy.record.toAllDone : copy.record.toNext),
         tail: !k ? '' : kind === 'part' ? copy.record.tailBreak : copy.record.tailGo,
         detail: passageAhead ? copy.record.passageNext(cfg.RAINBOW.count) : '',
         note: ''
@@ -981,7 +984,8 @@ V2S.session = (() => {
       position: p.pos,
       total: p.total,
       materialLine: !p.warmup && ctx.material.lines ? ctx.material.lines[p.pos - 1] : null,
-      rotationStartPart: ctx.material.startPart || null,
+      rotationStartPart: null,   // no rotation since 2026-12-05 (kept for older readers)
+      orderPosition: !p.warmup && ctx.material.positions ? ctx.material.positions[p.pos - 1] : null,
       blockIndex: p.warmup ? null : p.part,
       dayPart: p.warmup || !V2S.sentences.dailyOf(ctx.setKey) ? null : p.block,
       dayDate: V2S.sentences.dailyOf(ctx.setKey) && ctx.progress.day ? ctx.progress.day.date : null,

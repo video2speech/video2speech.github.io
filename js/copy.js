@@ -23,7 +23,6 @@ V2S.copy = {
     idPlaceholder: 'e.g. SEMG1',
     idHint: 'Letters, numbers and dashes. Saved in capitals.',
     idInvalid: 'Please use only letters, numbers or dashes.',
-    idNeedsNumber: 'This sentence set needs an ID like SEMG1, SEMG2 or SEMG3.',
     next: 'Continue',
     confirmTitle: 'Is this ID correct?',
     confirmYes: "Yes, it’s correct",
@@ -116,7 +115,16 @@ V2S.copy = {
     pending: n => `${n} recording${n === 1 ? ' is' : 's are'} not saved yet.`,
     saveNow: 'Save now',
     partsDone: (n, total) => `${n} of ${total} parts done`,
-    sentenceOf: (n, total) => `Sentence ${n} of ${total}`
+    sentenceOf: (n, total) => `Sentence ${n} of ${total}`,
+    // Small print for the research team: "Open · Sentence 351" (owner, 2026-12-05).
+    where: (set, n) => `${set} · Sentence ${n}`
+  },
+
+  // After the Rainbow Passage (owner, 2026-12-05): what is done, and what comes next.
+  next: {
+    flowTitle: 'Basic and Rainbow are done',
+    makeUpTitle: 'Rainbow Passage done',
+    lead: (set, place) => `Next: ${set} sentences, ${place}.`
   },
 
   // A set read a few parts a day (open-vocab-v3.3; owner, 2026-10-21): after today's parts,
@@ -526,6 +534,7 @@ V2S.copy = {
     switchInvalid: 'That ID is not valid.',
     useSet: 'Use this set',
     setConfirm: 'Switch the sentence set? Progress is kept separately for each set.',
+    rainbowConfirmRead: 'Read the Rainbow Passage now, from its first sentence? Afterwards recording goes back to this sentence set.',
     jumpLabel: () => 'Go to sentence',
     jump: 'Go',
     jumpInvalid: total => `Enter a number from 1 to ${total}.`,

@@ -147,6 +147,11 @@ body[data-screen="record"] .topbar { grid-template-columns: minmax(max-content, 
   .row-control select { flex: 1 1 100%; max-width: 100%; text-align: left; padding-left: 0; }
 }
 .journey-count { font-size: var(--t-small); color: var(--ink-3); }
+/* For the research team (owner, 2026-12-05): the set and the sentence's number ("Open ·
+   Sentence 351": its place in the shared reading order, the same for everyone), small and
+   faint under the visit's count. */
+.journey-overall { font-size: 13px; color: var(--ink-3); opacity: .75; font-variant-numeric: tabular-nums; }
+.journey-overall:empty { display: none; }
 
 .notice {
   width: 100%;
@@ -784,7 +789,7 @@ button.row:active { background: var(--fill-strong); }
   #finishButton .label-short { display: none; }
 
   .flow { padding-bottom: 0; width: min(600px, 100%); }
-  #welcomeId, #welcomeCount { display: none; }   /* sideways, the screen is short: the title and the bar say enough */
+  #welcomeId, #welcomeCount, #welcomeOverall { display: none; }   /* sideways, the screen is short: the title and the bar say enough */
   .notice-warn.welcome-notice { margin-top: var(--s2); }
   .dialog-actions { gap: var(--s4); }
   .screen-flow:not(#screen-setup) .flow-actions { gap: var(--s4); }

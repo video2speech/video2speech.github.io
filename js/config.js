@@ -3,114 +3,89 @@
 window.V2S = window.V2S || {};
 
 V2S.config = Object.freeze({
-  APP_VERSION: '234',
-  MATERIAL_VERSION: 'materials_v234',
+  APP_VERSION: '235',
+  MATERIAL_VERSION: 'materials_v235',
 
   WARMUP_FILE: 'newset/aac_extra_5_sentences.txt',
   WARMUP_COUNT: 5,
+  // Owner, 2026-12-05: two sets, read in one flow — Basic, then the Rainbow Passage, then
+  // Open — the same for every participant (on this site and in the app), so their
+  // recordings can be compared sentence by sentence. Patients and helpers see the names
+  // Basic and Open; file names and sidecars keep the keys below. (The earlier sets
+  // — Open_300sentences, oct16-openVocab-350, open-vocab-350-oct17, open-vocab-v3, v3.1,
+  // v3.3 — are no longer offered; their files stay in newset/.)
   SETS: {
     '50words_350sentences': {
-      label: '50words_350sentences',
-      about: '350 sentences built from a 50-word vocabulary',
+      label: 'Basic',
+      about: '350 sentences built from a 50-word vocabulary, 7 parts',
       file: 'newset/350_nonrepeating_sentences.txt',
       count: 350,
-      legacyProgressKey: '350_with_warmup_sentences'
+      legacyProgressKey: '350_with_warmup_sentences',
+      // Sentences a participant has read (their reading history, HISTORY_FILE) are left out,
+      // as in Open (owner, 2026-12-06); file names keep "<n>-350".
+      history: true
     },
-    'Open_300sentences': {
-      label: 'Open_300sentences',
-      about: '300 open sentences',
-      file: 'newset/sentence_set_style.txt',
-      count: 300
-    },
-    'oct16-openVocab-350': {
-      label: 'oct16-openVocab-350',
-      about: '350 open-vocabulary sentences (2026-10-16)',
-      file: 'newset/oct16-openVocab-350.txt',
-      count: 350
-    },
-    'open-vocab-350-oct17': {
-      label: 'open-vocab-350-oct17',
-      about: '350 open-vocabulary sentences (2026-10-17 update)',
-      file: 'newset/open-vocab-350-oct17.txt',
-      count: 350
-    },
-    // v3 (owner, 2026-10-18): 10,000 sentences in 200 parts of 50. Parts 1-7 (350) are read
-    // by everyone; then each participant goes on from their own part and round the rest
-    // (after part 200 comes part 8). Participant n (SEMG<n+1>, enrolled n-th from 0) starts
-    // at part 8 + 13n. 1-3 word sentences may appear up to 3 times.
-    'open-vocab-v3': {
-      label: 'open-vocab-v3',
-      about: '10,000 open-vocabulary sentences (v3, 2026-10-18), read in rotation',
-      file: 'newset/open-vocab-v3-10000.txt',
+    // material_design/open-vocab-v4: v3.4 (rules RULES_v3_4.md) with its 174 repeated short
+    // lines replaced in place (owner, 2026-12-05/06), so no sentence comes twice; line
+    // numbers, parts and splits are v3.4's. One reading order for everyone (owner, 2026-11-01
+    // and 2026-12-05; until then each participant started at their own part after the shared
+    // 350): lines 1-350 (parts 1-7), then parts 34-40 (SEMG3 read them first), 41-200, 8-33.
+    // Read 5 parts a day: each day counts its parts from 1 ("Part 1 of 5"), the sentences
+    // going on from where the last day stopped; after 5 parts, "All 5 parts for today are
+    // done." and one more part at a time if they want (Part 6, 7, ...).
+    // `history`: lines whose text a participant has already recorded character for character
+    // (owner, 2026-11-01; in an earlier set, or in the app) are left out of their order — from
+    // their reading history (HISTORY_FILE).
+    // `carryFrom`: the version it replaced; a participant's progress there goes on at the
+    // same place in the shared order (sentences.carry).
+    'open-vocab-v4': {
+      label: 'Open',
+      about: 'Open-vocabulary sentences in one order for everyone, 5 parts a day',
+      file: 'newset/open-vocab-v4-10000.txt',
       count: 10000,
-      shortRepeats: 3,
-      rotation: Object.freeze({ sharedParts: 7, firstPart: 8, lastPart: 200, step: 13, idPattern: '^SEMG([1-9][0-9]*)$' })
-    },
-    // v3.1 (owner, 2026-10-18): v3 with contractions written out (I'll -> I will, it's -> it is, can't ->
-    // cannot, won't -> will not; other n't, let's and possessive 's kept). Same rotation.
-    'open-vocab-v3.1': {
-      label: 'open-vocab-v3.1',
-      about: '10,000 open-vocabulary sentences (v3.1, contractions written out), read in rotation',
-      file: 'newset/open-vocab-v3.1-10000.txt',
-      count: 10000,
-      shortRepeats: 3,
-      rotation: Object.freeze({ sharedParts: 7, firstPart: 8, lastPart: 200, step: 13, idPattern: '^SEMG([1-9][0-9]*)$' })
-    },
-    // v3.3 (owner, 2026-10-21): the reviewed 10,000 (material_design/open-vocab-v3.3). Same
-    // rotation: parts 1-7 shared, then SEMG<n> goes on from part 8 + 13(n - 1). The default.
-    // Patients never see the whole set: each day counts its parts from 1 ("Part 1 of 5"),
-    // the sentences going on from where the last day stopped; after 5 parts, "All 5 parts
-    // for today are done." and one more part at a time if they want (Part 6, 7, ...). No
-    // Rainbow Passage with this set.
-    'open-vocab-v3.3': {
-      label: 'open-vocab-v3.3',
-      about: 'Open-vocabulary sentences (v3.3, 2026-10-21), 5 parts a day',
-      file: 'newset/open-vocab-v3.3-10000.txt',
-      count: 10000,
-      shortRepeats: 3,
-      daily: Object.freeze({ parts: 5 }),   // owner, 2026-10-23: 5 parts a day (was 7)
-      rainbow: false,
-      rotation: Object.freeze({ sharedParts: 7, firstPart: 8, lastPart: 200, step: 13, idPattern: '^SEMG([1-9][0-9]*)$' })
-    },
-    // v3.4 (owner, 2026-10-24): material_design/open-vocab-v3.4 (rules RULES_v3_4.md). Same
-    // rotation and day plan as v3.3. `alreadyRead`: a participant who recorded some of these
-    // very sentences in an earlier set does not read them again (owner: SEMG3 read v3.3's
-    // shared 350 on 2026-10-22; v3.4 keeps 301 of them word for word, and 14 more are in
-    // later parts. Owner, 2026-10-25: SEMG2 read lines 1-252 of oct16-openVocab-350 on
-    // 2026-10-16; 52 v3.4 lines have the same wording, 42 of them shared). The file lists those lines (1-based, in the set's file); they are left out
-    // of that participant's reading order, which starts after the Practice (he has done it).
-    'open-vocab-v3.4': {
-      label: 'open-vocab-v3.4',
-      about: 'Open-vocabulary sentences (v3.4, 2026-10-24), 5 parts a day',
-      file: 'newset/open-vocab-v3.4-10000.txt',
-      count: 10000,
-      shortRepeats: 3,
       daily: Object.freeze({ parts: 5 }),
       rainbow: false,
-      rotation: Object.freeze({ sharedParts: 7, firstPart: 8, lastPart: 200, step: 13, idPattern: '^SEMG([1-9][0-9]*)$' }),
-      alreadyRead: Object.freeze({
-        SEMG2: 'newset/open-vocab-v3.4-already-read-SEMG2.txt',
-        SEMG3: 'newset/open-vocab-v3.4-already-read-SEMG3.txt'
+      order: Object.freeze([[1, 7], [34, 40], [41, 200], [8, 33]]),   // parts, in reading order
+      history: true,
+      carryFrom: Object.freeze({
+        key: 'open-vocab-v3.4',
+        label: 'Open',
+        file: 'newset/open-vocab-v3.4-10000.txt',
+        count: 10000,
+        shortRepeats: 3,
+        order: Object.freeze([[1, 7], [34, 40], [41, 200], [8, 33]]),
+        alreadyRead: Object.freeze({
+          SEMG2: 'newset/open-vocab-v3.4-already-read-SEMG2.txt',
+          SEMG3: 'newset/open-vocab-v3.4-already-read-SEMG3.txt'
+        })
       })
     }
   },
+  // Each participant's reading history (owner, 2026-12-06), from the recordings really in use
+  // (the cluster), updated before every recording day once the owner has confirmed it:
+  // { participants: { SEMG3: { basic: [Basic sentences read], rainbow: true, open: [Open lines
+  // read] } } }. On any device: what was read is left out, a new device starts where the flow
+  // says, no Practice; a device's own progress counts when it is further along.
+  HISTORY_FILE: 'newset/participant-history.json',
+  // The flow (owner, 2026-12-05): Basic → the Rainbow Passage → Open.
+  FLOW: Object.freeze({ basic: '50words_350sentences', open: 'open-vocab-v4' }),
   // A device still on a set that a newer version replaced moves to the newer one when the
-  // page opens (owner, 2026-10-24: v3.3 -> v3.4). Its progress there starts fresh (per set).
-  SUPERSEDED: Object.freeze({ 'open-vocab-v3.3': 'open-vocab-v3.4' }),
-  // The set a device uses until one is chosen in Settings (owner, 2026-10-21: v3.3; 2026-10-24: v3.4). A device
-  // that chose a set keeps it; the question before each session shows which one it is.
-  // (Automated tests of other things keep the earlier default through window.__V2S_TEST.)
-  DEFAULT_SET: (window.__V2S_TEST && window.__V2S_TEST.defaultSet) || 'open-vocab-v3.4',
+  // page opens (owner, 2026-10-24: v3.3 -> v3.4; 2026-12-06: v3.4 -> v4).
+  SUPERSEDED: Object.freeze({ 'open-vocab-v3.3': 'open-vocab-v4', 'open-vocab-v3.4': 'open-vocab-v4' }),
+  // The set a new participant starts with: Basic, the first step of the flow (owner,
+  // 2026-12-05; v3.3 from 2026-10-21, v3.4 from 2026-10-24). A device that chose a set keeps
+  // it; the question before each session shows which one it is.
+  DEFAULT_SET: (window.__V2S_TEST && window.__V2S_TEST.defaultSet) || '50words_350sentences',
   // Before every session (Begin / Continue on Welcome), ask whether the sentence set is the
   // right one (owner, 2026-10-21).
   SET_CHECK: !(window.__V2S_TEST && window.__V2S_TEST.setCheck === false),
-  // The Rainbow Passage: read once after the last sentence of every sentence set (owner,
-  // 2026-10-16), one sentence at a time like any part. Its recordings go to
-  // <ID>/<session>/rainbow/; its sidecars say which set it followed (rainbowAfterSet).
-  // `firstSet`: before 2026-10-16 it followed only this set (a passage read then counts
-  // for it).
+  // The Rainbow Passage: read once, after the last sentence of Basic (owner, 2026-12-05;
+  // after every set from 2026-10-16), one sentence at a time like any part. Its recordings
+  // go to <ID>/<session>/rainbow/; its sidecars say which set it followed (rainbowAfterSet:
+  // Basic). Settings can also start it on its own, for a participant who missed it.
   RAINBOW: Object.freeze({
     key: 'rainbow', file: 'newset/rainbow_passage.txt', count: 6, firstSet: '50words_350sentences',
+    label: 'Rainbow', about: 'The Rainbow Passage, 6 sentences, read once after Basic',
     // Its size per screen: the largest up to `max` at which its longest sentence takes at
     // most `lines` lines of whole phrases (full lines, never one phrase a line).
     size: Object.freeze({
@@ -147,7 +122,9 @@ V2S.config = Object.freeze({
   // ui.fitSentences picks one size per screen and sentence set: the largest size within
   // the device's bounds at which 90% of the set fits on ONE line, with at least
   // SENTENCE_MIN_CHARS_PER_LINE characters per line; the longest sentence may wrap to
-  // `lines` lines, and the card keeps that much room so nothing moves.
+  // `lines` lines, and the card keeps that much room so nothing moves. A few long sentences
+  // (Open) may take one line more at the same size (owner, 2026-12-07: "少数长句多一行");
+  // the card keeps room for the most any sentence of the set takes.
   SENTENCE_SIZE: Object.freeze({
     wide: Object.freeze({ min: 40, max: 56, lines: 2 }),   // computers, tablets sideways
     tall: Object.freeze({ min: 36, max: 52, lines: 2 }),   // tablets upright

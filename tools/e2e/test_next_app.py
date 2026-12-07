@@ -25,6 +25,8 @@ from common import NEXT_PAGE, REPO, SCENARIO_LINES, Checks, launch, next_url, sa
 
 ENGINE = 'chrome'
 SCENARIO_LIMIT_S = 300
+# Every sentence of every set on many screens: longer (each well under it alone).
+SCENARIO_LIMITS_S = {'fit': 480, 'card_room': 480}
 RUN_ALONE = {'file_integrity'}
 # A short microphone test and a small picture (many browsers record side by side; the
 # file_integrity scenario records at the real settings).
@@ -1840,13 +1842,13 @@ async def s_set_switch(pw, base):
     c = Checks('Switching the sentence set: a trained participant is not taught again')
     browser, _, page, errors = await boot(pw, base, index=7, init_scripts=[NO_PICKERS])
     await open_settings(page, 'Sentences & progress')
-    await page.select_option('#setSentenceSet', 'Open_300sentences')
+    await page.select_option('#setSentenceSet', OPEN)
     await confirm_dialog(page, 'Yes, continue')
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=10000)
     await start_session(page)
     s = await state(page)
     c.check(s['index'] == 0 and s['coach'] is None and s['where'] == 'Practice 1 of 5', 'new set: from its first sentence, no coaching', s)
-    c.check(await page.evaluate("V2S.app.state().setKey") == 'Open_300sentences', 'the new set is in use')
+    c.check(await page.evaluate("V2S.app.state().setKey") == OPEN, 'Open is in use')
     c.check(not errors, 'no page errors', errors)
     await browser.close()
     return c.done()
@@ -1997,7 +1999,7 @@ LEGACY_LABEL_PAGES = {'setSentenceSet': 'Sentences & progress', 'setResolution':
 
 # The earlier page's option texts, word for word.
 LEGACY_LABELS = {
-    'setSentenceSet': ['50words_350sentences', 'Open_300sentences', 'oct16-openVocab-350', 'open-vocab-350-oct17', 'open-vocab-v3', 'open-vocab-v3.1', 'open-vocab-v3.3', 'open-vocab-v3.4'],   # the earlier page's two, then the sets added 2026-10-16/17/18/21/24
+    'setSentenceSet': ['Basic', 'Rainbow', 'Open'],   # owner, 2026-12-05: only these three (display names)
     'setResolution': ['720p (1280×720) - Standard', '1080p (1920×1080) - Recommended', '480p (854×480) - Standard', '360p (640×360) - Low Quality', 'Auto - Camera Default'],
     'setBitrate': ['8 Mbps - Compatibility', '12 Mbps - High Quality', '15 Mbps - Research Quality', '25 Mbps - Fast Motion', '40 Mbps - Maximum Quality'],
     'setFps': ['30 fps - Standard', '60 fps - Fast Motion'],
@@ -2131,11 +2133,11 @@ async def s_rainbow(pw, base):
     for _ in range(5):
         await record(page)
     s = await state(page)
-    c.check(s['state'] == 'partEnd' and s['main'] == 'Finish' and (s['prompt'] or {}).get('head') == 'Rainbow Passage done.',
-            'its last sentence: stays with Finish (Redo still possible)', s)
+    c.check(s['state'] == 'partEnd' and s['main'] == 'Continue' and (s['prompt'] or {}).get('head') == 'Rainbow Passage done.',
+            'its last sentence: stays on screen (Redo still possible), Continue', (s['state'], s['main'], s['prompt']))
     await press(page, 'Space')
-    await page.wait_for_selector('#screen-done:not([hidden])', timeout=10000)
-    c.check(await page.text_content('#doneTitle') == 'All sentences done', 'then all done')
+    b = await next_page(page)
+    c.check(b == NEXT_OPEN, 'then a page of its own (owner, 2026-12-05): Basic and Rainbow are done; next: Open, Part 1 of 5; Continue or End for today', b)
     await page.evaluate('V2S.session.flush().then(() => V2S.exporter.flushFolderWrites())')
     files = await page.evaluate(LIST_OPFS_JS, 'picked')
     videos = sorted(f for f in files if re.match(r'P017/session-[\d_-]+/rainbow/[^/]+\.(mp4|webm)$', f))
@@ -2148,12 +2150,31 @@ async def s_rainbow(pw, base):
     c.check(meta.get('sentenceSet') == 'rainbow' and meta.get('status') == 'accepted', 'the sidecar: sentenceSet rainbow, accepted', meta.get('sentenceSet'))
     set_files = [f for f in files if re.match(r'P017/session-[\d_-]+/[^/]+\.(mp4|webm)$', f)]
     c.check(len(set_files) == 1 and '_350-350_' in set_files[0], "the set's last sentence stays in P017/<session>/", set_files)
+    # Continue: Open from its Part 1, without the Practice (practised with Basic).
+    await click(page, '#breakPrimary')
+    await wait_for(page, f"() => V2S.session.getState() === 'ready' && V2S.session.getContext().setKey === '{OPEN}'")
+    s = await state(page)
+    open_first = (await fetch_lines(page, OPEN_FILE))[0]
+    c.check(s['where'] == 'Part 1 of 5 · Sentence 1 of 50' and s['sentence'].replace('\xa0', ' ') == open_first and s['coach'] is None,
+            "Continue: Open, Part 1 of 5, its first sentence (no Practice)", (s['where'], s['sentence']))
     await page.evaluate('() => V2S.app.showWelcome()')
     await page.wait_for_selector('#screen-welcome:not([hidden])')
-    c.check(await page.text_content('#welcomeTitle') == 'All sentences done', 'coming back: all done (the passage is read once)')
+    v = await page.evaluate("() => ({ part: welcomePart.textContent, overall: welcomeOverall.textContent })")
+    c.check(v == {'part': 'Part 1 of 5', 'overall': 'Open · Sentence 1'}, 'Welcome: Part 1 of 5 · Open · Sentence 1 (the passage is read once)', v)
     c.check(not errors, 'no page errors', errors)
     await browser.close()
     return c.done()
+
+
+NEXT_OPEN = {'title': 'Basic and Rainbow are done', 'lead': 'Next: Open sentences, Part 1 of 5.', 'primary': 'Continue', 'second': 'End for today'}
+
+
+async def next_page(page):
+    """The page after the Rainbow Passage: what it says and its two buttons."""
+    await page.wait_for_selector('#screen-break:not([hidden])', timeout=15000)
+    await wait_for(page, "() => !document.getElementById('breakPrimary').hidden", timeout=15000)
+    return await page.evaluate("""() => ({ title: breakTitle.textContent, lead: breakLead.textContent.replace(/\u00a0/g, ' '),
+      primary: breakPrimary.textContent, second: breakSecondary.hidden ? null : breakSecondary.textContent })""")
 
 
 async def s_rainbow_zip(pw, base):
@@ -2177,10 +2198,13 @@ async def s_rainbow_zip(pw, base):
     c.check(not breaks['bad'], f'{ENGINE}: the passage shows exactly its lines of whole phrases ({breaks["lines"]} lines)', breaks['bad'][:3])
     for _ in range(4):
         await record(page)
-    await press(page, 'Space')   # Finish
-    await page.wait_for_selector('#screen-done:not([hidden])', timeout=10000)
+    await press(page, 'Space')   # Continue
+    await page.wait_for_selector('#screen-break:not([hidden])', timeout=15000)
+    await wait_for(page, "() => !document.getElementById('breakPrimary').hidden")
+    c.check(await page.text_content('#breakTitle') == 'Basic and Rainbow are done' and await page.text_content('#breakPrimary') == 'Save recordings',
+            'the page after the passage (ZIP): save first', await page.text_content('#breakPrimary'))
     async with page.expect_download() as info:
-        await click(page, '#doneSave')
+        await click(page, '#breakPrimary')
     download = await info.value
     await dialog_ready(page)
     await page.locator('#dialogActions button', has_text='Yes, I see it').click()
@@ -2191,9 +2215,13 @@ async def s_rainbow_zip(pw, base):
     videos = [n for n in names if re.match(r'P017/session-[\d_-]+/rainbow/[^/]+\.(mp4|webm)$', n)]
     c.check(len(videos) == 6 and all('_rainbow' in n and '-6_repeat1_' in n for n in videos), 'the ZIP holds the six under P017/<session>/rainbow/', videos)
     c.check(any(re.match(r'P017/session-[\d_-]+/[^/]+_350-350_', n) for n in names), "the set's last sentence at P017/<session>/", names)
-    await page.evaluate('() => V2S.app.showWelcome()')
-    await page.wait_for_selector('#screen-welcome:not([hidden])')
-    c.check(await page.text_content('#welcomeTitle') == 'All sentences done', 'afterwards: all done (the passage is read once)')
+    b = await next_page(page)
+    c.check(b == NEXT_OPEN, 'saved: next, Open, Part 1 of 5; Continue or End for today', b)
+    await click(page, '#breakSecondary')   # End for today
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await page.evaluate("() => ({ set: V2S.app.state().setKey, part: welcomePart.textContent, overall: welcomeOverall.textContent })")
+    c.check(v == {'set': OPEN, 'part': 'Part 1 of 5', 'overall': 'Open · Sentence 1'}, 'End for today, then the next visit: Open, Part 1 of 5', v)
     c.check(not errors, 'no page errors', errors)
     await browser.close()
 
@@ -2213,33 +2241,23 @@ async def s_rainbow_zip(pw, base):
     c.check(not errors, 'no page errors', errors)
     await browser.close()
 
-    # Every set ends with the Rainbow Passage (owner, 2026-10-16), each set its own: a passage
-    # read after the 350-sentence set (before 2026-10-16, without `afterSet`) does not count.
+    # Only Basic is followed by the passage (owner, 2026-12-05): Open's last sentence ends with Finish.
     browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS])
+    await page.goto(next_url(base))
+    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
+    await page.evaluate("k => V2S.storage.setSetting('setKey', k)", OPEN)
     await setup_participant(page, base)
-    await page.evaluate("""async () => {
-      const p = await V2S.storage.createParticipantProgress('P017', 'rainbow', null);
-      Object.assign(p, { currentIndex: 5, completed: true, completedAt: new Date().toISOString() });
-      await V2S.storage.saveParticipantProgress(p);
-      await V2S.storage.setSetting('setKey', 'Open_300sentences');
-    }""")
+    w = await page.evaluate('V2S.app.state().material.warmupCount')
+    await set_progress(page, howtoSeen=True, coachDone=True, currentIndex=w + 9999, completed=False)
     await page.reload()
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
-    await set_progress(page, howtoSeen=True, coachDone=True, currentIndex=304, completed=False)
     await start_session(page)
     await record(page)
     s = await state(page)
-    pr = s['prompt'] or {}
-    c.check(pr.get('detail') == 'Next: the Rainbow Passage, 6 sentences.' and s['main'] == 'Continue',
-            'the 300-sentence set ends with the Rainbow Passage too', pr)
-    await press(page, 'Space')   # Continue
-    await wait_for(page, "() => V2S.session.getState() === 'ready' && V2S.session.getContext().setKey === 'rainbow'")
-    s = await state(page)
-    c.check(s['where'] == 'Rainbow Passage · 1 of 6', "its own passage, from sentence 1 (the 350 set's earlier one does not count)", s['where'])
-    await record(page)
-    meta = await page.evaluate(LAST_META_JS)
-    c.check(meta['sentenceSet'] == 'rainbow' and meta['rainbowAfterSet'] == 'Open_300sentences',
-            'the sidecar says which set the passage followed', (meta['sentenceSet'], meta.get('rainbowAfterSet')))
+    c.check(s['main'] == 'Finish' and not (s['prompt'] or {}).get('detail'), "Open's last sentence: Finish, no passage after it", (s['main'], s['prompt']))
+    await press(page, 'Space')
+    await page.wait_for_selector('#screen-done:not([hidden])', timeout=10000)
+    c.check(await page.text_content('#doneTitle') == 'All sentences done', 'then all done')
     c.check(not errors, 'no page errors', errors)
     await browser.close()
     return c.done()
@@ -2282,19 +2300,24 @@ async def s_rainbow_edges(pw, base):
     await wait_for(page, "() => V2S.session.getState() === 'ready'")
     s = await state(page)
     c.check(s['where'] == 'Rainbow Passage · 2 of 6', 'a test from Settings during the passage: back to its sentence 2', s['where'])
-    # Left on the passage's Finish (End for today, a reload): it is done, never read again.
+    # Left on the passage's last sentence (End for today, a reload): it is done, never read
+    # again; the next visit goes on to Open.
     for _ in range(5):
         await record(page)
-    c.check((await state(page))['main'] == 'Finish', "the passage's last sentence, Finish showing")
+    c.check((await state(page))['main'] == 'Continue', "the passage's last sentence, Continue showing")
     await end_for_today(page)
     await page.evaluate('V2S.session.flush()')
     await page.reload()
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
-    answer = await page.evaluate("V2S.app.state().progress.rainbow")
+    welcome = await page.evaluate("() => ({ part: welcomePart.textContent, overall: welcomeOverall.textContent })")
+    await start_session(page)
+    landed = await page.evaluate("() => ({ screen: [...document.querySelectorAll('.screen')].find(s => !s.hidden).id, title: breakTitle.textContent })")
+    answer = await page.evaluate("V2S.storage.getProgress('P017::50words_350sentences').then(p => p.rainbow)")
     takes = await page.evaluate("""async () => { const ids = await V2S.storage.takeIds(); let n = 0;
       for (const id of ids) { const r = await V2S.storage.getTake(id); if (r && r.sentenceSet === 'rainbow') n++; } return n; }""")
-    c.check(await page.text_content('#welcomeTitle') == 'All sentences done' and answer == 'done' and takes == 6,
-            'left on its Finish: all done next time, not read again (6 passage takes)', (answer, takes))
+    c.check(answer == 'done' and takes == 6, 'left on its last sentence: the passage is done (6 passage takes), not read again', (answer, takes))
+    c.check(landed['title'] == 'Basic and Rainbow are done' or await page.evaluate(f"V2S.app.state().setKey") == OPEN,
+            'the next visit goes on to Open (the page after the passage, or Open itself)', (welcome, landed))
     c.check(not errors, 'no page errors', errors)
     await browser.close()
 
@@ -2322,7 +2345,7 @@ async def s_rainbow_edges(pw, base):
 async def s_card_room(pw, base):
     c = Checks('The card keeps its top (Recording) and bottom (the longest message) free: no sentence of any set reaches them')
     shapes = [(375, 553), (320, 568), (360, 640), (390, 664), (667, 330), (750, 340), (820, 1180), (1440, 900)]
-    for set_key in [None, 'oct16-openVocab-350']:   # the default set (and the passage); the set with the longest sentences
+    for set_key in [None, 'open-vocab-v4']:   # the default set (and the passage); Open, the set with the longest sentences
         for w, h in shapes:
             mobile = w < 1000
             browser, _, page, errors = await boot(pw, base, index=100, init_scripts=[NO_PICKERS], viewport={'width': w, 'height': h},
@@ -2633,14 +2656,26 @@ async def s_practice_again(pw, base):
 
 
 async def s_rounds(pw, base):
-    c = Checks('Rounds: Redo after the last sentence stays in the round; recording again starts round 2')
-    # The Rainbow Passage was read in an earlier round (it is read once ever).
+    c = Checks('Rounds: Basic done with the passage read earlier goes on to Open; Redo after the last sentence stays in the round; recording again starts round 2')
+    # Basic's last sentence, the passage read earlier (from Settings): Continue, then the page to Open.
     browser, _, page, errors = await boot(pw, base, index=354, init_scripts=[NO_PICKERS], progress={'rainbow': 'done'})
+    await record(page)
+    s = await state(page)
+    c.check(s['state'] == 'partEnd' and s['main'] == 'Continue' and not (s['prompt'] or {}).get('detail'),
+            "Basic's last sentence, the passage already read: Continue (not Finish), no passage next", (s['main'], s['prompt']))
+    await press(page, 'Space')
+    b = await next_page(page)
+    c.check(b['title'] == NEXT_OPEN['title'] and b['primary'] == 'Save recordings' and await page.evaluate("V2S.app.state().setKey") == OPEN,
+            'then the page to Open (ZIP: save first)', b)
+    c.check(not errors, 'no page errors', errors)
+    await browser.close()
+    # The last sentence of the last set (Open).
+    browser, _, page, errors = await boot(pw, base, index=5 + 9999, init_scripts=[NO_PICKERS], set_key=OPEN)
     await record(page)
     s = await state(page)
     c.check(s['state'] == 'partEnd' and s['main'] == 'Finish', 'the very last sentence: pause with Finish', s)
     await page.evaluate('V2S.session.flush()')
-    progress = await page.evaluate("V2S.storage.getProgress('50words_350sentences')")
+    progress = await page.evaluate("V2S.storage.getProgress('open-vocab-v4')")
     c.check(progress['completed'] and progress['repetitionCount'] == 1, 'legacy key: completed, repetitionCount 1 (as the earlier page)', progress)
     await press(page, 'ArrowLeft')  # Redo the last sentence
     await page.wait_for_timeout(400)
@@ -2650,7 +2685,7 @@ async def s_rounds(pw, base):
     c.check(await page.is_visible('#welcomeStart'), 'a reload during that Redo comes back to it (not "all done")')
     await start_session(page)
     s = await state(page)
-    c.check(s['index'] == 354 and s['redoLabel'] == 'Cancel redo', 'still redoing the last sentence', s)
+    c.check(s['index'] == 5 + 9999 and s['redoLabel'] == 'Cancel redo', 'still redoing the last sentence', s)
     await record(page)
     t = await takes(page)
     c.check([x['status'] for x in t] == ['superseded', 'accepted'] and all('_repeat1_' in x['fileName'] for x in t),
@@ -2680,7 +2715,7 @@ async def s_rounds(pw, base):
     await start_session(page)
     await record(page)
     t = await takes(page)
-    c.check('_1-350_repeat2_' in t[-1]['fileName'] and t[-1]['status'] == 'accepted' and t[-1]['round'] == 2,
+    c.check('_1-10000_repeat2_' in t[-1]['fileName'] and t[-1]['status'] == 'accepted' and t[-1]['round'] == 2,
             'new recordings: repeat2', t[-1])
     c.check(not errors, 'no page errors', errors)
     await browser.close()
@@ -2915,7 +2950,7 @@ FIT_JS = """async () => {
   const sentence = document.getElementById('sentenceText');
   const all = V2S.app.state().material.all;
   const size = parseFloat(getComputedStyle(sentence).fontSize);
-  const out = { fit: rec.dataset.fit, size, overflow: rec.scrollHeight - rec.clientHeight, worst: 0, oneLine: 0, twoLines: 0, cardFits: true };
+  const out = { fit: rec.dataset.fit, size, overflow: rec.scrollHeight - rec.clientHeight, worst: 0, oneLine: 0, twoLines: 0, cardFits: true, hist: {} };
   for (const text of all) {
     // as the page shows it while recording: in its highlighted line span, phrases kept whole
     const line = document.createElement('span');
@@ -2924,6 +2959,7 @@ FIT_JS = """async () => {
     sentence.replaceChildren(line);
     const lines = Math.round(sentence.getBoundingClientRect().height / (size * 1.2));
     out.worst = Math.max(out.worst, lines);
+    out.hist[lines] = (out.hist[lines] || 0) + 1;
     if (lines === 1) out.oneLine += 1;
     if (lines <= 2) out.twoLines += 1;
     if (sentence.scrollWidth > card.clientWidth) out.cardFits = false;
@@ -2953,14 +2989,17 @@ async def s_fit(pw, base):
     # in the same range; every sentence fits the card, within the lines the layout allows.
     for name, viewport, kind in FIT_VIEWPORTS:
         browser, _, page, errors = await boot(pw, base, index=5, viewport=viewport, has_touch=kind != 'wide' and ENGINE != 'firefox',
-                                              is_mobile=kind in ('phone', 'flat'), set_key='oct16-openVocab-350')
+                                              is_mobile=kind in ('phone', 'flat'), set_key=OPEN)
         r = await page.evaluate(FIT_JS)
-        low, high, _ = FIT_RULES[kind]
+        low, high, rule_lines = FIT_RULES[kind]
         allowed = int(r['fit'].split(':')[2])
-        c.check(r['fit'].startswith(kind) and low <= r['size'] <= high and r['worst'] <= min(allowed, 5) and r['cardFits'] and r['overflow'] <= 1,
-                f'{name} (oct16-openVocab-350): size {r["size"]} px within {low}–{high}, at most {min(allowed, 5)} lines, inside the card', r)
-        c.check(kind == 'phone' or r['twoLines'] >= 0.95, f'{name} (oct16-openVocab-350): {r["twoLines"]:.0%} on at most two lines (phones excepted)', r)
-        c.check(not errors, f'{name} (oct16-openVocab-350): no page errors', errors)
+        # Owner, 2026-12-07: a few long sentences may take one line more, at the same size; the card keeps room for them.
+        beyond = sum(n for k, n in r['hist'].items() if int(k) > allowed)
+        c.check(r['fit'].startswith(kind) and low <= r['size'] <= high and allowed == rule_lines + 1 and r['cardFits'] and r['overflow'] <= 1,
+                f'{name} (Open): size {r["size"]} px within {low}–{high}; the card keeps room for one line more ({allowed}); inside the card', r)
+        c.check(beyond <= 5, f'{name} (Open): {beyond} of 10,000 take more than {allowed} lines (at most 5: the area grows for them)', r['hist'])
+        c.check(kind == 'phone' or r['twoLines'] >= 0.95, f'{name} (Open): {r["twoLines"]:.0%} on at most two lines (phones excepted)', r)
+        c.check(not errors, f'{name} (Open): no page errors', errors)
         await browser.close()
     return c.done()
 
@@ -3034,73 +3073,66 @@ async def s_file_integrity(pw, base):
     await browser.close()
     return c.done()
 
-async def s_rotation(pw, base):
-    c = Checks('v3 / v3.1 / v3.4 (10,000 sentences): the ID decides where after the shared 350 each participant goes on; files name the set\'s line')
-    # (v3.3 is not loaded any more: a device on it moves to v3.4, see set_check.)
-    # v3.4: SEMG4, since SEMG2 and SEMG3 leave out lines they read before (set_check).
-    for set_key, set_file, n in (('open-vocab-v3', 'open-vocab-v3-10000.txt', 2), ('open-vocab-v3.1', 'open-vocab-v3.1-10000.txt', 2), ('open-vocab-v3.4', 'open-vocab-v3.4-10000.txt', 4)):
-        await rotation_checks(pw, base, c, set_key, set_file, n)
-    return c.done()
+OPEN = 'open-vocab-v4'
+OPEN_FILE = 'newset/open-vocab-v4-10000.txt'
+SHARED_ORDER = [line for p in list(range(1, 8)) + list(range(34, 201)) + list(range(8, 34)) for line in range((p - 1) * 50 + 1, p * 50 + 1)]
 
 
-async def rotation_checks(pw, base, c, set_key, set_file, n=2):
-    part = 8 + 13 * (n - 1)
-    line = (part - 1) * 50 + 1
+async def fetch_lines(page, path):
+    return (await page.evaluate("p => fetch(p).then(r => r.text())", path)).rstrip('\n').split('\n')
+
+
+def plain_words(text):
+    return ' '.join(re.findall(r"[a-z]+(?:'[a-z]+)*", text.lower().replace('’', "'")))
+
+
+async def first_takes(page):
+    return await page.evaluate("""async () => { await V2S.session.flush(); const out = [];
+      await V2S.storage.forEachTake(r => out.push({ f: r.fileName, line: r.metadata.materialLine, set: r.metadata.sentenceSet,
+        pos: r.metadata.orderPosition, own: r.metadata.position, sentence: r.metadata.sentence }));
+      return out; }""")
+
+
+async def s_shared_order(pw, base):
+    c = Checks('Open (open-vocab-v4; owner, 2026-12-05/06): one reading order for everyone — lines 1-350, parts 34-40, 41-200, 8-33 — no sentence twice; Welcome shows "Open · Sentence N"; files name the line')
     browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
     await page.goto(next_url(base))
     await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
-    await page.evaluate("key => V2S.storage.setSetting('setKey', key)", set_key)
-    await page.reload()
-    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
-    await page.fill('#setupId', 'P01')
-    await click(page, '#setupNext')
-    await page.wait_for_selector('#setupError:not([hidden])')
-    c.check('SEMG1' in (await page.text_content('#setupError')), f'{set_key}: an ID without the number (P01): asked for one like SEMG1', await page.text_content('#setupError'))
-    await page.fill('#setupId', f'semg{n}')
-    await click(page, '#setupNext')
-    await page.wait_for_selector('#setupStepConfirm:not([hidden])')
-    await click(page, '#setupConfirmYes')
-    try:
-        await page.locator('#setupStepFolder:not([hidden])').wait_for(timeout=1500)
-        await click(page, '#setupFolderZip')
-    except Exception:
-        pass
-    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
-    file_lines = (await page.evaluate("f => fetch('newset/' + f).then(r => r.text())", set_file)).rstrip('\n').split('\n')
+    await page.evaluate("key => V2S.storage.setSetting('setKey', key)", OPEN)
+    await setup_participant(page, base, participant='SEMG4')
+    file_lines = await fetch_lines(page, OPEN_FILE)
     m = await page.evaluate("""() => { const a = V2S.app.state(); const m = a.material;
-      return { start: m.startPart, kept: a.progress.startPart, n: m.formalCount, w: m.warmupCount, first: m.all[m.warmupCount],
-               s350: m.all[m.warmupCount + 349], s351: m.all[m.warmupCount + 350], last: m.all[m.all.length - 1],
-               l351: m.lines[350], lLast: m.lines[m.lines.length - 1], uniq: new Set(m.lines).size }; }""")
-    c.check(m['start'] == part and m['kept'] == part, f'{set_key}: SEMG{n} goes on from part {part} after the shared parts; kept with the progress', (m['start'], m['kept']))
-    c.check(m['n'] == 10000 and m['uniq'] == 10000, f'{set_key}: all 10,000 sentences, each once', (m['n'], m['uniq']))
-    c.check(m['first'] == file_lines[0] and m['s350'] == file_lines[349], f'{set_key}: the shared 350 first, in their own order')
-    c.check(m['s351'] == file_lines[line - 1] and m['l351'] == line, f'{set_key}: then part {part} (line {line:,})', (m['s351'], m['l351']))
-    c.check(m['lLast'] == line - 1 and m['last'] == file_lines[line - 2], f'{set_key}: round the rest: part {part - 1} last (line {line - 1:,})', m['lLast'])
+      return { set: a.setKey, n: m.formalCount, w: m.warmupCount, lines: m.lines, p: [m.positions[0], m.positions[350], m.positions[m.positions.length - 1]],
+               first: m.all[m.warmupCount], s351: m.all[m.warmupCount + 350], last: m.all[m.all.length - 1] }; }""")
+    c.check(m['set'] == OPEN and m['n'] == 10000 and m['lines'] == SHARED_ORDER and m['p'] == [1, 351, 10000],
+            'all 10,000 lines, in the shared order: 1-350, parts 34-40, 41-200, 8-33', (m['set'], m['n'], m['lines'][348:352], m['p']))
+    c.check(m['first'] == file_lines[0] and m['s351'] == file_lines[1650] and m['last'] == file_lines[1649],
+            'sentence 1 is line 1; sentence 351 is line 1,651; the last is line 1,650')
+    c.check(len(file_lines) == 10000 and len({plain_words(s) for s in file_lines}) == 10000, 'no sentence twice in the set (case and punctuation aside)')
     await set_progress(page, howtoSeen=True, coachDone=True, currentIndex=m['w'] + 350, completed=False)
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
+    overall = await page.text_content('#welcomeOverall')
+    c.check(overall == 'Open · Sentence 351', 'Welcome, small print: Open · Sentence 351 (never a version number)', overall)
     await start_session(page)
     s = await state(page)
-    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[line - 1], f'{set_key}: the first sentence after the shared 350 is line {line:,}', s['sentence'])
+    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[1650], 'the screen shows line 1,651', s['sentence'])
     await record(page)
-    meta = await page.evaluate("""async () => { await V2S.session.flush(); const out = [];
-      await V2S.storage.forEachTake(r => out.push({ f: r.fileName, line: r.metadata.materialLine, start: r.metadata.rotationStartPart, pos: r.metadata.position }));
-      return out; }""")
-    c.check(len(meta) == 1 and f'_{line}-10000_' in meta[0]['f'] and meta[0]['line'] == line and meta[0]['start'] == part and meta[0]['pos'] == 351,
-            f'its file is named by line {line:,} of 10,000; the sidecar has the line, the start part and the reading position', meta)
-    c.check(not errors, f'{set_key}: no page errors', errors)
+    meta = await first_takes(page)
+    c.check(len(meta) == 1 and '_1651-10000_' in meta[0]['f'] and meta[0]['line'] == 1651 and meta[0]['set'] == OPEN and meta[0]['pos'] == 351 and meta[0]['own'] == 351,
+            'its file is named by line 1,651 of 10,000; the sidecar: open-vocab-v4, the line, orderPosition 351', meta)
+    c.check(not errors, 'no page errors', errors)
     await browser.close()
+    return c.done()
 
 
 async def s_set_check(pw, base):
-    c = Checks('As the page really is (owner, 2026-10-21; v3.4 since 2026-10-24): open-vocab-v3.4 by default; before every session, "Is this the right sentence set?"; SEMG3 leaves out what he read in v3.3')
+    c = Checks('As the page really is (owner, 2026-12-05): a new device starts with Basic; before every session "Is this the right sentence set?"; the picker offers only Basic, Rainbow, Open; devices on old versions move to Open')
     browser, _, page, errors = await launch(pw, audio='speech', init_scripts=["window.__V2S_TEST = { testRecordMs: 1200, resolution: '360p' };", NO_PICKERS], engine=ENGINE)
     await page.goto(next_url(base))
     await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
-    c.check(await page.evaluate("V2S.app.state().setKey") == 'open-vocab-v3.4', 'a new device uses open-vocab-v3.4')
-    await page.fill('#setupId', 'P01')
-    await click(page, '#setupNext')
-    await page.wait_for_selector('#setupError:not([hidden])')
-    c.check('SEMG' in (await page.text_content('#setupError')), 'it needs an ID like SEMG3', await page.text_content('#setupError'))
-    await page.fill('#setupId', 'semg3')
+    c.check(await page.evaluate("V2S.app.state().setKey") == '50words_350sentences', 'a new device starts with Basic')
+    await page.fill('#setupId', 'semg4')
     await click(page, '#setupNext')
     await page.wait_for_selector('#setupStepConfirm:not([hidden])')
     await click(page, '#setupConfirmYes')
@@ -3110,101 +3142,296 @@ async def s_set_check(pw, base):
     except Exception:
         pass
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
-    m = await page.evaluate("() => { const a = V2S.app.state(); return { id: a.participantId, start: a.material.startPart, n: a.material.formalCount }; }")
-    file_lines = (await page.evaluate("fetch('newset/open-vocab-v3.4-10000.txt').then(r => r.text())")).rstrip('\n').split('\n')
-    read = [int(x) for x in (await page.evaluate("fetch('newset/open-vocab-v3.4-already-read-SEMG3.txt').then(r => r.text())")).split()]
-    shared_new = [n for n in range(1, 351) if n not in read]
-    c.check(m == {'id': 'SEMG3', 'start': 34, 'n': 10000 - len(read)} and len(read) == 315 and len(shared_new) == 49,
-            'SEMG3: everything but the 315 sentences he recorded in v3.3, going on from part 34', (m, len(read), len(shared_new)))
-    first = await page.evaluate("() => { const m = V2S.app.state().material; return { all: m.all.slice(m.warmupCount, m.warmupCount + 51), lines: m.lines.slice(0, 51), anyRead: m.lines.filter(n => window.__read.has(n)).length }; }".replace('window.__read', 'new Set(' + str(read) + ')'))
-    c.check(first['lines'][:49] == shared_new and first['all'][0] == file_lines[shared_new[0] - 1], 'first the 49 shared sentences that are new to him, in their order', first['lines'][:5])
-    c.check(first['lines'][49] == 1651 and first['all'][49] == file_lines[1650], 'then line 1,651 (part 34)', first['lines'][49:51])
-    c.check(first['anyRead'] == 0, 'none of the 315 he read is in his order')
-    # SEMG2 (owner, 2026-10-25): read oct16 lines 1-252; v3.4 lines with the same wording are left out.
-    read2 = [int(x) for x in (await page.evaluate("fetch('newset/open-vocab-v3.4-already-read-SEMG2.txt').then(r => r.text())")).split()]
-    s2 = await page.evaluate("""async () => { const m = await V2S.sentences.load('open-vocab-v3.4', 'SEMG2');
-      return { start: m.startPart, n: m.formalCount, lines: m.lines.slice(0, 400) }; }""")
-    new2 = [n for n in range(1, 351) if n not in read2]
-    c.check(len(read2) == 52 and len(new2) == 308 and s2['n'] == 10000 - 52 and s2['start'] == 21,
-            'SEMG2: everything but the 52 lines he read on 2026-10-16, going on from part 21', (len(read2), s2['n'], s2['start']))
-    c.check(s2['lines'][:308] == new2 and s2['lines'][308] == 1001 and not set(s2['lines']) & set(read2),
-            'SEMG2: the 308 shared lines new to him, then line 1,001 (part 21); none he read', s2['lines'][306:310])
-
     # Begin: the question comes first, and the press that opened it cannot answer it.
     await click(page, '#welcomeStart')
     await wait_for(page, '() => V2S.ui.isDialogOpen()')
     title = await page.text_content('#dialogTitle')
     body = await page.text_content('#dialogBody')
     c.check(title == 'Is this the right sentence set?', 'Begin asks about the sentence set', title)
-    c.check('open-vocab-v3.4' in body and 'SEMG3' in body and 'Practice' in body, 'it names the set, the participant and where they are', body)
-    # Pressed at once (in the page, so a slow test machine cannot make it late).
+    c.check('Basic' in body and 'SEMG4' in body and 'Practice' in body, 'it names the set (Basic), the participant and where they are', body)
+    c.check(not re.search(r'50words|open-vocab|3\.4|v4', body), 'never a file name or a version number', body)
     early = await page.evaluate("""() => { const armed = document.getElementById('dialog').dataset.armed || null;
       [...document.querySelectorAll('#dialogActions button')].find(b => b.textContent === 'Yes, start').click();
       return armed; }""")
     await page.wait_for_timeout(200)
     c.check(early is None and await page.evaluate('() => V2S.ui.isDialogOpen()') and await page.is_visible('#screen-welcome'), 'a press in its first second does nothing (a double press on Begin)', early)
-    # Change sentence set: Settings, where the set is chosen; closing it leaves Welcome as it was.
+    # Change sentence set: Settings, at the set; only Basic, Rainbow, Open.
     await dialog_ready(page)
     await page.locator('#dialogActions button', has_text='Change sentence set').click()
     await page.wait_for_selector('#settingsPanel:not([hidden])')
-    c.check(await page.is_visible('#setSentenceSet') and await page.input_value('#setSentenceSet') == 'open-vocab-v3.4', 'Change sentence set opens Settings at the set', await page.input_value('#setSentenceSet') if await page.is_visible('#setSentenceSet') else None)
+    opts = await page.evaluate("() => [...document.querySelectorAll('#setSentenceSet option')].map(o => [o.value, o.textContent])")
+    c.check(opts == [['50words_350sentences', 'Basic'], ['rainbow', 'Rainbow'], [OPEN, 'Open']], 'the picker: Basic, Rainbow, Open — nothing else', opts)
+    c.check(await page.input_value('#setSentenceSet') == '50words_350sentences', 'Change sentence set opens Settings at the set in use')
     await page.click('#settingsClose')
     await page.wait_for_selector('#settingsPanel', state='hidden')
     c.check(await page.is_visible('#screen-welcome'), 'closing Settings: back on Welcome, nothing started')
-    # Esc: stays on Welcome.
     await click(page, '#welcomeStart')
     await dialog_ready(page)
     await page.keyboard.press('Escape')
     await page.wait_for_timeout(300)
     c.check(not await page.evaluate('() => V2S.ui.isDialogOpen()') and await page.is_visible('#screen-welcome'), 'Esc: no session, still on Welcome')
-    # Yes, start: on to the camera and microphone check.
     await click(page, '#welcomeStart')
     await dialog_ready(page)
     await page.locator('#dialogActions button', has_text='Yes, start').click()
     await page.wait_for_selector('#screen-check:not([hidden])', timeout=10000)
     c.check(True, 'Yes, start goes on to the check')
+    # Devices on an old version of Open move to Open (v4); a set no longer offered falls back to Basic.
+    for old, expect in (('open-vocab-v3.3', OPEN), ('open-vocab-v3.4', OPEN), ('open-vocab-v3.1', '50words_350sentences')):
+        await page.evaluate("k => V2S.storage.setSetting('setKey', k)", old)
+        await page.reload()
+        await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
+        got = [await page.evaluate("V2S.app.state().setKey"), await page.evaluate("V2S.storage.getSetting('setKey')")]
+        c.check(got[0] == expect and (got[1] == expect or expect != OPEN), f'a device on {old} opens {expect}', got)
+    c.check(not errors, 'no page errors', errors)
+    await browser.close()
+    return c.done()
 
-    # A device that chose another set earlier keeps it, and the question shows which.
-    await page.evaluate("V2S.storage.setSetting('setKey', 'open-vocab-v3.1')")
-    await page.reload()
-    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
-    await click(page, '#welcomeStart')
-    await wait_for(page, '() => V2S.ui.isDialogOpen()')
-    body = await page.text_content('#dialogBody')
-    c.check('open-vocab-v3.1' in body, 'a device that chose open-vocab-v3.1 is asked about open-vocab-v3.1', body)
+
+async def s_already_read(pw, base):
+    c = Checks('Open v4 (owner, 2026-11-01 and 2026-12-06): SEMG2 and SEMG3 leave out every line whose text they already recorded character for character (their reading history); SEMG3 first reads lines 1,779 and 1,847 (new in v4), then part 41')
+    browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
+    read3, read2 = (fixture_lines(f'open-vocab-v4-already-read-SEMG{n}.txt') for n in (3, 2))
+    basic_all = list(range(1, 351))
+    await history_route(page, {'h': {'updated': 't', 'participants': {
+        'SEMG3': {'basic': basic_all, 'rainbow': True, 'open': read3},
+        'SEMG2': {'basic': basic_all, 'rainbow': False, 'open': read2}}}})
+    await page.goto(next_url(base))
+    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
+    # His device as it was: on v3.4, his progress there after the Practice (coached).
+    await page.evaluate("""async () => {
+      await V2S.storage.setSetting('setKey', 'open-vocab-v3.4');
+      await V2S.storage.saveParticipantProgress({ sentenceSet: 'SEMG3::open-vocab-v3.4', participantId: 'SEMG3', set: 'open-vocab-v3.4',
+        currentIndex: 5, repetitionCount: 0, round: 1, completed: false, completedAt: null, tutorialTakes: 0,
+        coachDone: true, howtoSeen: true, takeCounts: {}, usable: {}, createdAt: new Date().toISOString(), timestamp: new Date().toISOString() });
+    }""")
+    await setup_participant(page, base, participant='SEMG3')
+    file_lines = await fetch_lines(page, OPEN_FILE)
+    a = await page.evaluate("""() => { const a = V2S.app.state(); return { set: a.setKey, i: a.progress.currentIndex, w: a.material.warmupCount,
+      coach: a.progress.coachDone, lines: a.material.lines, n: a.material.formalCount, carried: a.progress.carriedFrom || null }; }""")
+    c.check(a['set'] == OPEN and await page.evaluate("V2S.storage.getSetting('setKey')") == OPEN, 'his device moved from v3.4 to v4')
+    c.check(len(read3) == 701 and a['n'] == 10000 - 701 and not set(a['lines']) & set(read3), 'the 701 lines he recorded are left out', (len(read3), a['n']))
+    c.check(a['lines'][:3] == [1779, 1847, 2001], 'first lines 1,779 and 1,847 (changed in v4), then line 2,001 (part 41)', a['lines'][:3])
+    c.check(a['lines'] == [x for x in SHARED_ORDER if x not in set(read3)], 'the rest in the shared order')
+    c.check(a['i'] == a['w'] and a['coach'] is True and a['carried'] and a['carried']['set'] == 'open-vocab-v3.4', 'no Practice: his v3.4 progress carried over, at his first new sentence', a['carried'])
+    await start_session(page)
+    s = await state(page)
+    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[1778], 'the screen shows line 1,779', s['sentence'])
+    await record(page)
+    meta = await first_takes(page)
+    c.check(len(meta) == 1 and '_1779-10000_' in meta[0]['f'] and meta[0]['line'] == 1779 and meta[0]['set'] == OPEN and meta[0]['pos'] == 479
+            and meta[0]['own'] == 1 and meta[0]['sentence'] == file_lines[1778],
+            'file named by line 1,779; the sidecar: open-vocab-v4, its words, orderPosition 479 (shared order), position 1 (his own order)', meta)
+    # SEMG2: the oct16 lines and the app lines (v3.4 to line 150) that are word for word in v4.
+    s2 = await page.evaluate(f"V2S.sentences.load('{OPEN}', 'SEMG2').then(m => ({{ n: m.formalCount, lines: m.lines }}))")
+    new2 = [x for x in SHARED_ORDER if x not in set(read2)]
+    c.check(len(read2) == 175 and s2['n'] == 10000 - 175 and s2['lines'] == new2, 'SEMG2: the 175 lines he recorded are left out, the rest in the shared order', (len(read2), s2['n']))
+    c.check(s2['lines'][0] == 151 and all(x in read2 for x in range(1, 151)), 'SEMG2 goes on at line 151 (he read 1-150)', s2['lines'][:3])
+    c.check(not errors, 'no page errors', errors)
+    await browser.close()
+    return c.done()
+
+
+def fixture_lines(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', name)) as f:
+        return [int(x) for x in f.read().split()]
+
+
+def history_route(page, store):
+    """Serve the participant history from `store['h']` (changed by the test as it goes)."""
+    async def handle(route):
+        await route.fulfill(status=200, content_type='application/json', body=json.dumps(store['h']))
+    return page.route('**/newset/participant-history.json*', handle)
+
+
+async def welcome_view(page):
+    return await page.evaluate("""() => { const a = V2S.app.state(); return { set: a.setKey, part: welcomePart.textContent,
+      overall: welcomeOverall.textContent, title: welcomeTitle.textContent, i: a.progress.currentIndex, w: a.material.warmupCount,
+      line: a.material.lines ? a.material.lines[a.progress.currentIndex - a.material.warmupCount] : null,
+      rainbow: Boolean(a.recordingRainbow), coach: a.progress.coachDone, how: a.progress.howtoSeen }; }""")
+
+
+async def s_history(pw, base):
+    c = Checks('Reading history (owner, 2026-12-06): on any device an ID starts where the flow says (Basic: first sentence not read; Rainbow; Open: first line not read), no Practice; the device goes on when it is further along; a new history moves it once')
+    browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
+    basic_all = list(range(1, 351))
+    GAPS4 = [153, 155, 156, 158, 195, 248, 249, 304]   # SEMG4 on 2026-12-07: Basic read but these, the passage read
+    store = {'h': {'updated': 'h1', 'participants': {
+        'H1': {'basic': [n for n in basic_all if n not in GAPS4], 'rainbow': True, 'open': []},
+        'H0': {'basic': [n for n in basic_all if n != 347], 'rainbow': False, 'open': []},
+        'H2': {'basic': basic_all, 'rainbow': False, 'open': []},
+        'H3': {'basic': basic_all, 'rainbow': True, 'open': list(range(1, 351)) + list(range(1651, 1701))},
+    }}}
+    await history_route(page, store)
+    pos = {line: k + 1 for k, line in enumerate(SHARED_ORDER)}
+    # H0 (like SEMG1), a new device: Basic sentence 347 only, then the passage.
+    await page.goto(next_url(base))
+    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
+    await setup_participant(page, base, participant='H0')
+    v = await welcome_view(page)
+    n = await page.evaluate('V2S.app.state().material.formalCount')
+    c.check(v['set'] == await page.evaluate('V2S.config.FLOW.basic') and v['line'] == 347 and n == 1 and v['i'] == v['w'] and v['coach'] and v['how'],
+            'H0: Basic, only sentence 347 left (the 349 read left out), no Practice', (v, n))
+    c.check(v['overall'] == 'Basic · Sentence 347' and v['title'] == 'Welcome back', 'H0: Welcome, small print: Basic · Sentence 347', v)
+    # H1 (like SEMG4): Basic, the 8 sentences not read, one after another; then Open (the passage was read).
+    await page.evaluate("() => V2S.app.setParticipant('H1').then(() => V2S.app.followFlow('H1')).then(() => V2S.app.showWelcome())")
+    await page.wait_for_selector('#screen-welcome:not([hidden])')
+    v = await welcome_view(page)
+    c.check(v['line'] == 153 and v['overall'] == 'Basic · Sentence 153', 'H1: Basic sentence 153 first (Welcome: Basic · Sentence 153)', v)
+    await start_session(page)
+    basic_lines = await fetch_lines(page, 'newset/350_nonrepeating_sentences.txt')
+    s = await state(page)
+    c.check(s['sentence'].replace('\xa0', ' ') == basic_lines[152], 'the screen shows Basic sentence 153', s['sentence'])
+    for _ in GAPS4:
+        await record(page)
+    meta = await first_takes(page)
+    c.check([m['line'] for m in meta] == GAPS4 and all(f"_{n}-350_" in m['f'] and m['sentence'] == basic_lines[n - 1] for n, m in zip(GAPS4, meta)),
+            'the 8 recorded in order, nothing read twice; file names keep <n>-350', [(m['line'], m['f'][-40:]) for m in meta])
+    s = await state(page)
+    c.check(s['state'] == 'partEnd' and s['main'] == 'Continue', 'the last of them: stays on screen (Redo possible), Continue', (s['state'], s['main']))
+    await press(page, 'Space')
+    await page.wait_for_selector('#screen-break:not([hidden])', timeout=15000)
+    await wait_for(page, "() => !document.getElementById('breakPrimary').hidden")
+    c.check(await page.text_content('#breakTitle') == 'Basic and Rainbow are done', 'then the page: Basic and Rainbow are done (ZIP: save first)', await page.text_content('#breakTitle'))
+    async with page.expect_download() as info:
+        await click(page, '#breakPrimary')
+    download = await info.value
     await dialog_ready(page)
-    await page.locator('#dialogActions button', has_text='Change sentence set').click()
-    await page.wait_for_selector('#settingsPanel:not([hidden])')
-    await page.select_option('#setSentenceSet', 'open-vocab-v3.4')
-    await confirm_dialog(page, 'Yes, continue')
-    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=10000)
-    await click(page, '#welcomeStart')
-    await wait_for(page, '() => V2S.ui.isDialogOpen()')
-    body = await page.text_content('#dialogBody')
-    c.check('open-vocab-v3.4' in body, 'switched there: the next question names open-vocab-v3.4', body)
-    # A device still on v3.3 moves to v3.4 when the page opens (owner, 2026-10-24).
-    await page.keyboard.press('Escape')
-    await page.evaluate("V2S.storage.setSetting('setKey', 'open-vocab-v3.3')")
+    await page.locator('#dialogActions button', has_text='Yes, I see it').click()
+    path = os.path.join(tempfile.mkdtemp(), download.suggested_filename)
+    await download.save_as(path)
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+    c.check(sum(bool(re.match(r'H1/session-[\d_-]+/[^/]+_(153|155|156|158|195|248|249|304)-350_repeat1_.*\.(mp4|webm)$', n)) for n in names) == 8,
+            'the ZIP holds the 8 under H1/<session>/, named <n>-350', [n for n in names if n.endswith(('.mp4', '.webm'))])
+    b = await next_page(page)
+    c.check(b == NEXT_OPEN, 'saved: next: Open, Part 1 of 5', b)
+    await click(page, '#breakPrimary')
+    await wait_for(page, f"() => V2S.session.getState() === 'ready' && V2S.session.getContext().setKey === '{OPEN}'", timeout=15000)
+    s = await state(page)
+    c.check(s['where'] == 'Part 1 of 5 · Sentence 1 of 50' and s['coach'] is None, 'then Open, Part 1 of 5 (the passage was read: not again)', s['where'])
+    await page.evaluate('V2S.session.flush()')
+    # H2: Basic all read, not the passage: the Rainbow Passage, from its first sentence.
+    await page.evaluate("() => V2S.app.setParticipant('H2').then(() => V2S.app.followFlow('H2')).then(() => V2S.app.restartSession())")
+    await page.wait_for_selector('#screen-welcome:not([hidden])')
+    v = await welcome_view(page)
+    c.check(v['rainbow'] and v['part'] == 'Rainbow Passage', 'H2: the Rainbow Passage next', v)
+    # H3 on a device last used for Basic: Open, the first line not read (1,701: position 401).
+    await page.evaluate("() => V2S.app.setParticipant('H3').then(() => V2S.app.followFlow('H3')).then(() => V2S.app.restartSession())")
+    await page.wait_for_selector('#screen-welcome:not([hidden])')
+    v = await welcome_view(page)
+    c.check(v['set'] == OPEN and v['line'] == 1701 and v['i'] == v['w'] and v['coach'], 'H3: Open, line 1,701 first (the 400 lines read left out), no Practice', v)
+    c.check(v['overall'] == f'Open · Sentence {pos[1701]}' == 'Open · Sentence 401', 'H3: Welcome: Open · Sentence 401', v['overall'])
+    await start_session(page)
+    file_lines = await fetch_lines(page, OPEN_FILE)
+    s = await state(page)
+    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[1700], 'the screen shows line 1,701', s['sentence'])
+    await record(page)
+    await record(page)
+    meta = [m for m in await first_takes(page) if m['set'] == OPEN and m['line'] >= 1701]
+    c.check([m['line'] for m in meta] == [1701, 1702] and meta[0]['pos'] == 401, 'recorded lines 1,701 and 1,702 (sidecar orderPosition 401)', meta)
+    await page.evaluate('V2S.session.flush()')
+    # The same history, a second visit the same day: on from this device's place (1,703).
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['line'] == 1703 and v['overall'] == 'Open · Sentence 403', 'reload, same history: on at line 1,703 (this device)', v)
+    # A new history knows more (to 1,710): the device moves to 1,711, its sentences of 1,701-1,702 still counted.
+    store['h'] = json.loads(json.dumps(store['h']))
+    store['h']['updated'] = 'h2'
+    store['h']['participants']['H3']['open'] += list(range(1701, 1711))
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['line'] == 1711 and v['overall'] == 'Open · Sentence 411', 'new history to 1,710: on at line 1,711', v)
+    # A new history that knows less than the device (to 1,705; the device is past 1,710): the device stays.
+    store['h']['updated'] = 'h3'
+    store['h']['participants']['H3']['open'] = list(range(1, 351)) + list(range(1651, 1706))
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    n = await page.evaluate('V2S.app.state().material.formalCount')
+    c.check(v['line'] == 1711 and n == 10000 - 405, 'history behind the device: the device place stands (line 1,711); lines 1,706-1,710 back in the order', (v['line'], n))
+    # A gap: history h4 has 1,708 missing, everything else to 1,720: back to 1,708 (the first not read).
+    store['h']['updated'] = 'h4'
+    store['h']['participants']['H3']['open'] = [x for x in list(range(1, 351)) + list(range(1651, 1721)) if x != 1708]
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['line'] == 1708 and v['overall'] == 'Open · Sentence 408', 'history with a gap (1,708 not read): back to it', v)
+    # Settings moves on the device stand until the next history.
+    await page.evaluate("async () => { const a = V2S.app.state(); a.progress.currentIndex += 3; await V2S.storage.saveParticipantProgress(a.progress); }")
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['line'] == 1723, 'a move on the device stands until the next history', v)
+    # Without the network: the last history fetched on this device.
+    await page.unroute('**/newset/participant-history.json*')
+    await page.route('**/newset/participant-history.json*', lambda route: route.abort())
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    n = await page.evaluate('V2S.app.state().material.formalCount')
+    c.check(v['line'] == 1723 and n == 10000 - 419, 'history not fetched: the copy on this device (same lines left out)', (v['line'], n))
+    c.check(not [e for e in errors if 'participant history' not in e], 'no page errors', errors)
+    await browser.close()
+    return c.done()
+
+
+async def s_carry(pw, base):
+    c = Checks('v3.4 -> v4 on a device (owner, 2026-12-06): Open progress goes on at the same place in the shared order, with today\'s part count; the bookkeeping of sentences whose words are unchanged goes with them')
+    browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
+    await page.goto(next_url(base))
+    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
+    today = await page.evaluate('V2S.sentences.today()')
+    # Index 300: position 296 (line 296, unchanged). Index 483: position 479 (line 1,779, changed in v4).
+    # Index 600: position 596 (line 1,896): where she is.
+    await page.evaluate("""async today => {
+      await V2S.storage.setSetting('setKey', 'open-vocab-v3.4');
+      await V2S.storage.saveParticipantProgress({ sentenceSet: 'SEMG5::open-vocab-v3.4', participantId: 'SEMG5', set: 'open-vocab-v3.4',
+        currentIndex: 600, repetitionCount: 0, round: 1, completed: false, completedAt: null, tutorialTakes: 0, coachDone: true, howtoSeen: true,
+        takeCounts: { 300: 2, 483: 1 }, usable: { 300: { fileName: 'a.mp4' }, 483: { fileName: 'b.mp4' } }, day: { date: today, startPart: 8 },
+        createdAt: new Date().toISOString(), timestamp: new Date().toISOString() });
+    }""", today)
+    await setup_participant(page, base, participant='SEMG5')
+    file_lines = await fetch_lines(page, OPEN_FILE)
+    a = await page.evaluate("""async () => { const a = V2S.app.state(); const p = a.progress;
+      const old = await V2S.storage.getProgress('SEMG5::open-vocab-v3.4');
+      return { set: a.setKey, i: p.currentIndex, line: a.material.lines[p.currentIndex - a.material.warmupCount], tc: p.takeCounts, u: p.usable,
+               day: p.day, coach: p.coachDone, carried: p.carriedFrom, oldIndex: old && old.currentIndex }; }""")
+    c.check(a['set'] == OPEN and a['i'] == 600 and a['line'] == 1896, 'the same place: index 600, line 1,896 (sentence 596)', (a['set'], a['i'], a['line']))
+    c.check(a['tc'] == {'300': 2} and list(a['u']) == ['300'], 'takeCounts / usable kept for line 296; dropped for line 1,779 (its words changed)', (a['tc'], a['u']))
+    c.check(a['day'] == {'date': today, 'startPart': 8} and a['coach'] is True, "today's part count and coaching go with it", a['day'])
+    c.check(a['carried'] and a['carried']['set'] == 'open-vocab-v3.4' and a['carried']['currentIndex'] == 600 and a['oldIndex'] == 600,
+            'the record says where it came from; the v3.4 record is kept as it was', a['carried'])
+    v = await page.evaluate("() => ({ part: welcomePart.textContent, count: welcomeCount.textContent, overall: welcomeOverall.textContent })")
+    c.check(v['overall'] == 'Open · Sentence 596' and v['part'] == 'Part 5 of 5', 'Welcome: Open · Sentence 596, today\'s Part 5 of 5 (as before)', v)
+    await start_session(page)
+    s = await state(page)
+    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[1895], 'the screen shows line 1,896', s['sentence'])
+    await record(page)
+    meta = await first_takes(page)
+    c.check(len(meta) == 1 and '_1896-10000_' in meta[0]['f'] and meta[0]['set'] == OPEN and meta[0]['pos'] == 596, 'the take: line 1,896 of open-vocab-v4', meta)
+    # Coming back later: the v4 record is used (nothing carried again).
     await page.reload()
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
-    c.check(await page.evaluate("V2S.app.state().setKey") == 'open-vocab-v3.4' and await page.evaluate("V2S.storage.getSetting('setKey')") == 'open-vocab-v3.4',
-            'a device on open-vocab-v3.3 is moved to open-vocab-v3.4 (and remembers it)')
+    i = await page.evaluate('V2S.app.state().progress.currentIndex')
+    c.check(i == 601, 'after a reload: on at index 601 (the v4 record)', i)
     c.check(not errors, 'no page errors', errors)
     await browser.close()
     return c.done()
 
 
 async def s_daily(pw, base):
-    c = Checks('open-vocab-v3.4, a few parts a day (owner: 7 on 2026-10-21, 5 since 2026-10-23): today counts from Part 1; then "All 5 parts for today are done", one more part at a time; the next day Part 1 again, the sentences going on')
+    c = Checks('Open (open-vocab-v4), a few parts a day (owner: 7 on 2026-10-21, 5 since 2026-10-23): today counts from Part 1; then "All 5 parts for today are done", one more part at a time; the next day Part 1 again, the sentences going on')
     browser, _, page, errors = await launch(pw, audio='speech', fsa=True, init_scripts=[FAST], engine=ENGINE)
     await setup_participant(page, base, participant='SEMG1', save='folder')
-    await page.evaluate("V2S.storage.setSetting('setKey', 'open-vocab-v3.4')")
+    await page.evaluate("V2S.storage.setSetting('setKey', 'open-vocab-v4')")
     await page.reload()
     await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=20000)
-    file_lines = (await page.evaluate("fetch('newset/open-vocab-v3.4-10000.txt').then(r => r.text())")).rstrip('\n').split('\n')
+    file_lines = (await page.evaluate("fetch('newset/open-vocab-v4-10000.txt').then(r => r.text())")).rstrip('\n').split('\n')
     w = await page.evaluate('V2S.app.state().material.warmupCount')
     today = await page.evaluate('V2S.sentences.today()')
-    D = await page.evaluate("V2S.config.SETS['open-vocab-v3.4'].daily.parts")   # parts a day (5)
+    D = await page.evaluate("V2S.config.SETS['open-vocab-v4'].daily.parts")   # parts a day (5)
     welcome = "() => ({ part: document.getElementById('welcomePart').textContent, count: document.getElementById('welcomeCount').textContent, start: document.getElementById('welcomeStart').textContent, lead: document.getElementById('welcomeLead').textContent })"
 
     async def reload_welcome():
@@ -3257,42 +3484,7 @@ async def s_daily(pw, base):
     await set_progress(page, day={'date': '2000-01-02', 'startPart': 3})
     v = await reload_welcome()
     c.check(v['part'] == f'Part 1 of {D}' and v['count'] == 'Sentence 2 of 50', 'a new day in the middle of a part: Part 1 at sentence 2', v)
-    c.check(await page.evaluate("V2S.sentences.hasRainbow('open-vocab-v3.4')") is False, 'no Rainbow Passage with this set')
-    c.check(not errors, 'no page errors', errors)
-    await browser.close()
-    return c.done()
-
-
-async def s_semg3_v34(pw, base):
-    c = Checks('SEMG3 (owner, 2026-10-24): he read v3.3\'s shared 350; on v3.4 he reads only what is new to him, without the Practice, then goes on from part 34')
-    browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
-    await page.goto(next_url(base))
-    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
-    # His device as it is: on v3.3, his progress there past the shared 350, coached.
-    await page.evaluate("""async () => {
-      await V2S.storage.setSetting('setKey', 'open-vocab-v3.3');
-      await V2S.storage.saveParticipantProgress({ sentenceSet: 'SEMG3::open-vocab-v3.3', participantId: 'SEMG3', set: 'open-vocab-v3.3',
-        currentIndex: 355, repetitionCount: 0, round: 1, completed: false, completedAt: null, tutorialTakes: 0,
-        coachDone: true, howtoSeen: true, takeCounts: {}, usable: {}, createdAt: new Date().toISOString(), timestamp: new Date().toISOString() });
-    }""")
-    await setup_participant(page, base, participant='SEMG3')
-    a = await page.evaluate("""() => { const a = V2S.app.state(); return { set: a.setKey, i: a.progress.currentIndex, w: a.material.warmupCount,
-      coach: a.progress.coachDone, first: a.material.lines[0], n: a.material.formalCount }; }""")
-    read = [int(x) for x in (await page.evaluate("fetch('newset/open-vocab-v3.4-already-read-SEMG3.txt').then(r => r.text())")).split()]
-    first_new = min(n for n in range(1, 351) if n not in read)
-    c.check(a['set'] == 'open-vocab-v3.4', 'his device moved from v3.3 to v3.4', a)
-    c.check(a['i'] == a['w'] and a['coach'] is True, 'no Practice: he starts at the first real sentence', a)
-    c.check(a['first'] == first_new and a['n'] == 10000 - 315, 'the first is the first shared sentence new to him; 315 left out', a)
-    await start_session(page)
-    s = await state(page)
-    file_lines = (await page.evaluate("fetch('newset/open-vocab-v3.4-10000.txt').then(r => r.text())")).rstrip('\n').split('\n')
-    c.check(s['sentence'].replace('\xa0', ' ') == file_lines[first_new - 1], 'the screen shows that sentence', s['sentence'])
-    await record(page)
-    meta = await page.evaluate("""async () => { await V2S.session.flush(); const out = [];
-      await V2S.storage.forEachTake(r => out.push({ f: r.fileName, line: r.metadata.materialLine, set: r.metadata.sentenceSet, start: r.metadata.rotationStartPart }));
-      return out; }""")
-    c.check(len(meta) == 1 and f'_{first_new}-10000_' in meta[0]['f'] and meta[0]['line'] == first_new and meta[0]['set'] == 'open-vocab-v3.4' and meta[0]['start'] == 34,
-            'its file is named by its v3.4 line of 10,000; the sidecar says v3.4, the line and part 34', meta)
+    c.check(await page.evaluate("V2S.sentences.hasRainbow('open-vocab-v4')") is False, 'no Rainbow Passage with this set')
     c.check(not errors, 'no page errors', errors)
     await browser.close()
     return c.done()
@@ -3359,9 +3551,11 @@ SCENARIOS = {
     'store_failure': s_store_failure,
     'timeout': s_timeout,
     'file_integrity': s_file_integrity,
-    'rotation': s_rotation,
+    'shared_order': s_shared_order,
     'set_check': s_set_check,
-    'semg3_v34': s_semg3_v34,
+    'already_read': s_already_read,
+    'history': s_history,
+    'carry': s_carry,
     'daily': s_daily,
 }
 
@@ -3387,9 +3581,9 @@ async def main(names, jobs):
             t0 = time.time()
             try:
                 # No scenario may hang the run: each has a few minutes at most.
-                ok = await asyncio.wait_for(SCENARIOS[name](pw, base), SCENARIO_LIMIT_S)
+                ok = await asyncio.wait_for(SCENARIOS[name](pw, base), SCENARIO_LIMITS_S.get(name, SCENARIO_LIMIT_S))
             except asyncio.TimeoutError:
-                say(f'  [FAIL] scenario {name} took over {SCENARIO_LIMIT_S} s (stuck)')
+                say(f'  [FAIL] scenario {name} took over {SCENARIO_LIMITS_S.get(name, SCENARIO_LIMIT_S)} s (stuck)')
                 ok = False
             except Exception as error:  # report and keep going
                 say(f'  [FAIL] scenario {name} crashed: {error!r}')

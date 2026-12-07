@@ -113,7 +113,7 @@ def static_server():
 
 
 async def launch(playwright, audio='speech', viewport=None, init_scripts=(), authed=True,
-                 has_touch=False, is_mobile=False, engine='chrome', media=None, fsa=False):
+                 has_touch=False, is_mobile=False, engine='chrome', media=None, fsa=False, real_history=False):
     """Returns (browser, context, page, errors).
 
     engine: 'chrome' (installed Google Chrome), 'webkit' (Safari's engine) or 'firefox'.
@@ -122,6 +122,9 @@ async def launch(playwright, audio='speech', viewport=None, init_scripts=(), aut
                       sound can be switched during a test with window.__v2sAudio.set()).
             Default: 'fake' on Chrome, 'shim' elsewhere.
     fsa:    inject shims.FSA_SHIM (Chrome's File System Access rules on a private folder).
+    real_history: serve the site's own participant history (newset/participant-history.json).
+            Default: an empty history, so a scenario using a real ID (SEMG4, …) is not moved
+            by the patients' real reading; a scenario's own page.route takes precedence.
     """
     from shims import FSA_SHIM, MEDIA_SHIM, MUTE_SHIM
     media = media or ('fake' if engine == 'chrome' else 'shim')
@@ -154,6 +157,10 @@ async def launch(playwright, audio='speech', viewport=None, init_scripts=(), aut
         await context.add_init_script(FSA_SHIM)
     for script in init_scripts:
         await context.add_init_script(script)
+    if not real_history:
+        async def empty_history(route):
+            await route.fulfill(status=200, content_type='application/json', body='{"updated": "test", "participants": {}}')
+        await context.route('**/newset/participant-history.json*', empty_history)
     # Closing several Chromes at once can hang (Chrome 155): close the context first, and
     # never wait more than 15 s for the browser itself.
     import asyncio

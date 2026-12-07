@@ -30,22 +30,52 @@ it. Problems show as an amber notice right above the main button.
      saves them first (**Save recordings**; "Continue without saving" is a quiet link).
    - Everything recorded: "All sentences done", nothing more to record.
    - **Begin** / **Continue** first asks "Is this the right sentence set?" (owner,
-     2026-10-21), with the set's name, what it is, the participant and where they are:
-     **Yes, start** goes on; **Change sentence set** opens Settings → Sentences &
-     progress. Nothing pre-chosen; its answers count after 1 s. A device that has not
-     chosen a set uses `open-vocab-v3.4` (since 2026-10-24; `open-vocab-v3.3` before). A device
-     still on `open-vocab-v3.3` moves to `open-vocab-v3.4` when the page opens.
-   - `open-vocab-v3.4`: SEMG3 does not read again the 315 sentences he recorded in v3.3 (the 301
-     shared ones kept word for word, 14 moved to later parts; `newset/open-vocab-v3.4-already-read-SEMG3.txt`).
-     SEMG2 does not read again the 52 v3.4 lines with the same wording as lines 1-252 of
-     `oct16-openVocab-350` he read on 2026-10-16 (42 shared, 10 later; contractions written
-     out or other edits count as new; `newset/open-vocab-v3.4-already-read-SEMG2.txt`).
-     He starts at the 49 shared sentences new to him, without the Practice, then goes on from part 34.
-     File names keep the line of 10,000; sidecars keep `materialLine`.
-   - `open-vocab-v3.3` and `open-vocab-v3.4` are read **5 parts a day** (7 until 2026-10-23): each day counts from "Part 1 of 5" (the
-     sentences go on from where the last day stopped); after the 5th, "All 5 parts for
-     today are done" with **Read one more part** / End for today, and the same after each
-     extra part (Part 6, 7, …). It has no Rainbow Passage.
+     2026-10-21), with the set's name (Basic, Rainbow or Open), the participant and where
+     they are: **Yes, start** goes on; **Change sentence set** opens Settings → Sentences &
+     progress. Nothing pre-chosen; its answers count after 1 s.
+   - **One flow for everyone** (owner, 2026-12-05): **Basic** (`50words_350sentences`, 350
+     sentences, "Part X of 7") → **the Rainbow Passage** → **Open** (`open-vocab-v4`). A new
+     device starts with Basic. Patients and helpers see only the names Basic, Rainbow and
+     Open, never a file name or version; file names and sidecars keep the keys.
+   - In small print under the place: the set and the sentence's number, e.g. "Open ·
+     Sentence 351" — in Open its place in the shared reading order (the same number is the
+     same sentence for everyone), in Basic its number in the set.
+   - **Open** (`open-vocab-v4`, since 2026-12-06): v3.4 with its 174 repeated short lines
+     replaced in place, so no sentence comes twice (`material_design/open-vocab-v4/`). One
+     reading order for everyone: lines 1-350, parts 34-40, 41-200, 8-33 (no rotation by
+     ID). It is read **5 parts a day**, counted per calendar day: each day counts from "Part
+     1 of 5" (the sentences go on from where the last day stopped; a second visit the same
+     day goes on with today's count); after the 5th, "All 5 parts for today are done" with
+     **Read one more part** / End for today, and the same after each extra part (Part 6,
+     7, …). No Rainbow Passage after it.
+   - **Reading history** (owner, 2026-12-06; `newset/participant-history.json`, config
+     `HISTORY_FILE`): for each participant the Basic sentences read, whether the Rainbow
+     Passage is done, and the Open lines read (text character for character, owner
+     2026-11-01; site or app). Before every recording day the owner sends what is really on
+     the cluster; the history is rebuilt from it
+     (`material_design/redesign/scripts/build_participant_history.py`), a table of each
+     participant's next sentence and Welcome number is confirmed with the owner, and only
+     then the file is updated (and the app's files regenerated). The page fetches it each
+     time it opens and keeps the last copy on the device for a page opened offline.
+   - With a history, on **any** device: entering the ID (Set up, Switch participant) goes
+     to where the flow is — Basic until Basic and the Rainbow Passage are read, then Open
+     — without the Practice and without the old-progress question. Basic and Open leave
+     out every sentence read and start at the first one left (SEMG4 on 2026-12-07: Basic
+     153, 155, 156, 158, 195, 248, 249, 304 only, "Part 1 of 1 · Sentence 1 of 8"; file
+     names keep "<n>-350"); Basic all read counts as finished, the Rainbow Passage read as
+     done. Once per
+     new history a device's place follows it, unless the device has read past everything
+     in the history (a second visit the same day): then its own place stands. Moves made
+     on the device (Settings) stand until the next history. File names keep the line of
+     10,000; sidecars keep `materialLine`, `position` (their own order) and `orderPosition`
+     (the shared order).
+   - **The experimenter**, before recording: the Welcome small print ("Basic · Sentence
+     N" / "Open · Sentence N", or "Rainbow Passage") must match the confirmed table for
+     this participant. If not, stop and tell the owner; do not record.
+   - A device on `open-vocab-v3.3` or `open-vocab-v3.4` moves to Open (v4) when the page
+     opens; a set no longer offered falls back to Basic. A participant's v3.4 progress goes
+     on in v4 at the same place in the shared order, with today's part count; the
+     bookkeeping of each sentence whose words are unchanged goes with it (`carryFrom`).
    - In folder mode the browser must be allowed to write to the folder again in each
      new browser session; **Begin** / **Continue** asks for it. If permission is not
      given, a screen offers **Allow**, **Choose a different folder** or **Save as ZIP
@@ -102,14 +132,17 @@ it. Problems show as an amber notice right above the main button.
    "Continue without saving" asks first too. A full device: save, and if it is still
    full, "Make room on this device" removes the copy of the last saved file, after
    asking.
-9. **The Rainbow Passage** (after the 350-sentence set, once per round): "Do you want to
-   read the Rainbow Passage?" Yes: its 6 sentences, one at a time, recorded like any part;
-   No: done. Recordings go to `<participant>/rainbow/`. Only an answer counts: left on the
-   question (or ended on the set's last sentence), the next visit asks it; End for today is
-   on the question too. Answers count after a second. While it is under way, Settings moves
-   within its sentences; after No, Settings can have it asked again. It is shown in lines of
-   whole phrases, laid out by the page from the marks in `newset/rainbow_passage.txt`
-   (" || " between clauses, " | " between phrases).
+9. **The Rainbow Passage** (after Basic, once): it follows Basic's last sentence with no
+   question ("Next: the Rainbow Passage, 6 sentences."), its 6 sentences one at a time,
+   recorded like any part. Recordings go to `<participant>/rainbow/`. After its last
+   sentence (Redo still possible), **Continue** leads to a page of its own: "Basic and
+   Rainbow are done · Next: Open sentences, Part 1 of 5." with **Continue** (Open from its
+   first sentence, without the Practice) and **End for today**; in ZIP mode the recordings
+   are saved there first. Left on its last sentence, the next visit goes on to Open.
+   Settings → Sentence set → **Rainbow** reads it on its own, for a participant who missed
+   it (SEMG2); afterwards back to where the flow says (Basic if unfinished, else Open at its
+   own place). It is shown in lines of whole phrases, laid out by the page from the marks in
+   `newset/rainbow_passage.txt` (" || " between clauses, " | " between phrases).
 10. **Done**: "You can close this page" only when everything is saved; otherwise "Please
    save your recordings before you close this page." with **Save recordings**.
 

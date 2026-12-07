@@ -360,16 +360,35 @@ V2S.ui = (() => {
     return { size, lines: Math.min(tallest(layout), 12) };
   }
 
+  // The card keeps room for a few lines (fitSentences). A sentence longer still (Open: 4 of
+  // 10,000 on a 360 px phone) is made a little smaller, that sentence only, so it never
+  // reaches the Recording sign or the messages; every other sentence keeps the size.
+  function keepWithinRoom(node) {
+    const box = node.parentElement;
+    if (!box) return;
+    const screenEl = el('screen-record');
+    const room = parseInt(screenEl.style.getPropertyValue('--sentence-lines'), 10);
+    let size = parseFloat(screenEl.style.getPropertyValue('--sentence-size'));
+    if (!room || !size || screenEl.hidden) return;
+    const linesNow = () => Math.round(box.getBoundingClientRect().height / (size * 1.2));
+    while (linesNow() > room && size > cfg.SENTENCE_FLOOR) {
+      size -= 1;
+      box.style.fontSize = `${size}px`;
+    }
+  }
+
   // A sentence into the card's line: the Rainbow Passage in its lines, any other sentence
   // as one text the browser wraps.
   function writeSentence(node, text) {
     node.dataset.text = text;
+    if (node.parentElement && node.parentElement.style.fontSize) node.parentElement.style.fontSize = '';
     const lines = passageLines.get(text);
     // Laid out here: the browser must not balance the lines again (Firefox narrows the
     // whole block and would break a laid-out line).
     if (node.parentElement) node.parentElement.classList.toggle('is-laid-out', Boolean(lines));
     if (!lines) {
       node.textContent = sentenceText(text);
+      keepWithinRoom(node);
       return;
     }
     // Each line but the last ends in a space (not shown), so the text still reads as words.
@@ -455,8 +474,12 @@ V2S.ui = (() => {
     return { top, bottom, reach: bottom };
   }
 
+  let fitSample = false;
   function fitSentences(list) {
-    if (list) fitList = list.slice();
+    if (list) {
+      fitList = list.slice();
+      fitSample = Boolean(list.sample);
+    }
     const screenEl = el('screen-record');
     if (!fitList.length || screenEl.hidden) return;
     // The width the sentence really has (inside the card and its text area).
@@ -549,10 +572,27 @@ V2S.ui = (() => {
       size -= 1;
       lines = linesAt(size);
     }
+    // The size stays; the card keeps room for every sentence as it really wraps (a phrase is
+    // never split, so one a little shorter than the longest can take a line more): every
+    // sentence that could take more lines than the longest ones is measured (a line is
+    // never less than 60% full), at most one line more than the rule.
+    const wraps = fitList.filter((text, i) => widths[i] * size / 100 > lines * 0.6 * (width - pad * size));
+    const linesAll = px => {
+      probe.style.fontSize = `${px}px`;
+      probe.style.width = probe.style.maxWidth = `${width - pad * px}px`;
+      return Math.max(1, ...wraps.map(text => {
+        probe.textContent = sentenceText(text);
+        return Math.round(probe.getBoundingClientRect().height / (px * 1.2));
+      }));
+    };
+    // A sample of a large set (Open: its first 1,000) keeps room for one line more anyway,
+    // for the long sentences further on; never more (the size stays). A sentence longer
+    // still makes its area taller (Open on a 360 px phone: 4 of 10,000 take 5 lines).
+    lines = Math.min(Math.max(lines, linesAll(size), fitSample ? rule.lines + 1 : 0), rule.lines + 1);
     // Within the room the card leaves between its kept areas.
     while (lines * 1.2 * size > room && size > cfg.SENTENCE_FLOOR) {
       size -= 1;
-      lines = linesAt(size);
+      lines = Math.min(Math.max(linesAt(size), linesAll(size), fitSample ? rule.lines + 1 : 0), rule.lines + 1);
     }
     probe.remove();
     apply(size, lines);

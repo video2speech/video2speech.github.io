@@ -86,7 +86,7 @@ V2S.app = (() => {
     V2S.media.setSettings(media || cfg.MEDIA_DEFAULTS);
     let setKey = await V2S.storage.getSetting('setKey', cfg.DEFAULT_SET);
     const newer = cfg.SUPERSEDED && cfg.SUPERSEDED[setKey];
-    if (newer && cfg.SETS[newer]) {   // owner, 2026-10-24: a device on v3.3 moves to v3.4
+    if (newer && cfg.SETS[newer]) {   // owner: v3.3 -> v3.4 (2026-10-24), v3.4 -> v4 (2026-12-06)
       await V2S.storage.setSetting('setKey', newer);
       logEvent('set_superseded', { from: setKey, to: newer });
       setKey = newer;
@@ -187,12 +187,24 @@ V2S.app = (() => {
   async function loadProgress() {
     const key = V2S.storage.progressKey(app.participantId, app.setKey);
     let record = await V2S.storage.getProgress(key);
-    if (!record) record = await V2S.storage.createParticipantProgress(app.participantId, app.setKey, null);
-    // A rotating set (v3): the part this participant starts from is kept with their progress.
-    if (app.material.startPart && record.startPart !== app.material.startPart) {
-      record.startPart = app.material.startPart;
-      await V2S.storage.saveParticipantProgress(record);
+    if (!record) {
+      // Progress in the version this set replaced goes on here (owner, 2026-12-06: v3.4 -> v4).
+      const spec = (cfg.SETS[app.setKey] || {}).carryFrom;
+      const old = spec ? await V2S.storage.getProgress(V2S.storage.progressKey(app.participantId, spec.key)) : null;
+      record = old ? await V2S.sentences.carry(app.setKey, app.material, old, app.participantId) : null;
+      if (record) {
+        await V2S.storage.saveParticipantProgress(record);
+        logEvent('progress_carried', { from: spec.key, to: app.setKey, fromIndex: old.currentIndex, toIndex: record.currentIndex });
+      }
     }
+    if (!record) record = await V2S.storage.createParticipantProgress(app.participantId, app.setKey, null);
+    // The participant's history changed what is left out: the same place, in this material.
+    const before = record.currentIndex;
+    if (await V2S.sentences.remap(app.setKey, app.material, record, app.participantId)) {
+      await V2S.storage.saveParticipantProgress(record);
+      if (record.currentIndex !== before) logEvent('progress_remapped', { setKey: app.setKey, fromIndex: before, toIndex: record.currentIndex });
+    }
+    if (await applyHistory(record)) await V2S.storage.saveParticipantProgress(record);
     const last = app.material.all.length - 1;
     record.currentIndex = Math.min(Math.max(0, Number(record.currentIndex) || 0), last);
     // A set read a few parts a day: a new day's "Part 1" is the part being read now.
@@ -202,6 +214,65 @@ V2S.app = (() => {
     }
     app.progress = record;
     return record;
+  }
+
+  // ---------- the participant's reading history (owner, 2026-12-06) ----------
+  // Updated from the recordings in use before each recording day, once the owner has
+  // confirmed it (config HISTORY_FILE). With each new history, once per device record: the
+  // place is where the history says — the first sentence not read (read ones are left out of
+  // Basic and Open alike), after the Practice — unless this device has read
+  // further than anything in the history (a second visit the same day): then its own place.
+  // Basic all read: complete; the Rainbow Passage read: done. In between, the device's own
+  // moves (Settings) stand.
+  const hasReading = h => Boolean(h && (h.basic.length || h.rainbow || h.open.length));
+  async function applyHistory(record) {
+    const h = await V2S.sentences.historyOf(app.participantId);
+    if (!hasReading(h) || ![cfg.FLOW.basic, cfg.FLOW.open].includes(app.setKey)) return false;
+    const stamp = String(h.updated || 'history');
+    if (record.historyAt === stamp) return false;
+    const material = app.material;
+    const w = material.warmupCount;
+    const last = material.all.length - 1;
+    const basic = app.setKey === cfg.FLOW.basic;
+    const count = cfg.SETS[app.setKey].count;
+    const read = (basic ? h.basic : h.open).filter(n => n <= count);
+    const readMax = Math.max(0, ...read.map(n => material.placeOfLine(n) || 0));
+    const deviceLast = V2S.sentences.lastPosition(material, record);
+    const from = { currentIndex: record.currentIndex, completed: Boolean(record.completed) };
+    let followed = 'device';
+    if (deviceLast <= readMax) {
+      // Read sentences are left out of the material: its first sentence is the first not read.
+      followed = 'history';
+      if (read.length >= count) {
+        Object.assign(record, { currentIndex: last, completed: true, completedAt: record.completedAt || new Date().toISOString() });
+        record.repetitionCount = Math.max(Number(record.repetitionCount) || 0, V2S.storage.roundOf(record));
+      } else {
+        Object.assign(record, { currentIndex: w, completed: false, completedAt: null });
+      }
+    }
+    if (basic && h.rainbow) record.rainbow = 'done';
+    record.currentIndex = Math.max(Number(record.currentIndex) || 0, w);   // no Practice again
+    Object.assign(record, { coachDone: true, howtoSeen: true, resumeIndex: null, historyAt: stamp });
+    logEvent('history_applied', { setKey: app.setKey, updated: h.updated, followed, readMax, deviceLast, from, toIndex: record.currentIndex, completed: Boolean(record.completed) });
+    return true;
+  }
+
+  // Entering an ID (Set up, Settings → Switch participant): with a history, the set the
+  // flow is at — Basic until it and the Rainbow Passage are read (here or in the history),
+  // then Open. Without one, the set stays as it is.
+  async function followFlow(participantId) {
+    const h = await V2S.sentences.historyOf(participantId);
+    if (!hasReading(h)) return;
+    const { basic, open } = cfg.FLOW;
+    if (![basic, open].includes(app.setKey)) return;
+    const record = await V2S.storage.getProgress(V2S.storage.progressKey(participantId, basic));
+    const basicDone = Boolean(record && record.completed) || h.basic.filter(n => n <= cfg.SETS[basic].count).length >= cfg.SETS[basic].count;
+    const rainbowDone = Boolean(record && record.rainbow === 'done') || h.rainbow;
+    const setKey = basicDone && rainbowDone ? open : basic;
+    if (setKey === app.setKey) return;
+    app.setKey = setKey;
+    await V2S.storage.setSetting('setKey', setKey);
+    logEvent('flow_from_history', { participantId, setKey });
   }
 
   // Recordings not saved anywhere yet (ZIP backup copies do not count).
@@ -239,7 +310,11 @@ V2S.app = (() => {
   // part of them, and is read once (not again in a later round).
   const rainbowAhead = () => V2S.sentences.hasRainbow(app.setKey) && Boolean(app.progress && app.progress.completed)
     && app.progress.rainbow !== 'done';
-  const readingRainbow = () => rainbowAhead();
+  // Settings → Sentence set → Rainbow (owner, 2026-12-05): the passage on its own, for a
+  // participant who missed it; afterwards back to the set it was chosen from. Kept per
+  // participant as the setting `rainbowMakeUp:<ID>` = { returnSet }.
+  const makeUpKey = () => `rainbowMakeUp:${app.participantId}`;
+  const readingRainbow = () => rainbowAhead() || Boolean(app.makeUp);
   const rainbowUnanswered = () => false;
   // Everything recorded: the set is complete and nothing of the passage is ahead.
   const allDone = () => Boolean(app.progress && app.progress.completed) && !rainbowAhead();
@@ -251,19 +326,16 @@ V2S.app = (() => {
     const material = await V2S.sentences.loadRainbow();
     const key = V2S.storage.progressKey(app.participantId, cfg.RAINBOW.key);
     let progress = await V2S.storage.getProgress(key);
-    // One passage per set: a passage that followed another set (or, before 2026-10-16,
-    // the first set) is not this set's; this set's starts from its first sentence.
-    if (progress && (progress.afterSet || cfg.RAINBOW.firstSet) !== app.setKey) progress = null;
+    // It belongs to Basic (owner, 2026-12-05): a passage that followed another set (until
+    // then it followed every set) is not this one; this one starts from its first sentence.
+    if (progress && (progress.afterSet || cfg.RAINBOW.firstSet) !== cfg.FLOW.basic) progress = null;
     if (!progress) {
       progress = await V2S.storage.createParticipantProgress(app.participantId, cfg.RAINBOW.key, null);
-      Object.assign(progress, { currentIndex: 0, completed: false, completedAt: null, afterSet: app.setKey });
+      Object.assign(progress, { currentIndex: 0, completed: false, completedAt: null, afterSet: cfg.FLOW.basic });
     }
     const round = V2S.storage.roundOf(app.progress);
     if (progress.completed) {
       leaveRainbow();
-      app.progress.rainbow = 'done';
-      await V2S.storage.saveParticipantProgress(app.progress);
-      logEvent('rainbow_done', { onReturn: true });
       return false;
     }
     if (!progress.round) progress.round = round;
@@ -279,6 +351,63 @@ V2S.app = (() => {
   function leaveRainbow() {
     app.recordingRainbow = false;
     app.rainbow = null;
+  }
+
+  // The passage is read to its end: it counts for Basic (also when read from Settings on
+  // its own), and a reading from Settings is over. Returns that reading ({ returnSet }) or null.
+  async function closeRainbow() {
+    const makeUp = app.makeUp || null;
+    leaveRainbow();
+    const basic = cfg.FLOW.basic;
+    let record = app.setKey === basic ? app.progress : await V2S.storage.getProgress(V2S.storage.progressKey(app.participantId, basic));
+    if (!record) record = await V2S.storage.createParticipantProgress(app.participantId, basic, null);
+    record.rainbow = 'done';
+    await V2S.storage.saveParticipantProgress(record);
+    if (makeUp) {
+      app.makeUp = null;
+      await V2S.storage.setSetting(makeUpKey(), null);
+    }
+    logEvent('rainbow_done', { fromSettings: Boolean(makeUp) });
+    return makeUp;
+  }
+
+  // Basic → the Rainbow Passage → Open (owner, 2026-12-05): makes `setKey` the set being
+  // read, with its material and progress. Open reached through the flow starts after the
+  // Practice (practised with Basic).
+  async function enterSet(setKey) {
+    app.setKey = setKey;
+    await V2S.storage.setSetting('setKey', setKey);
+    await loadMaterial();
+    const fresh = !(await V2S.storage.getProgress(V2S.storage.progressKey(app.participantId, setKey)));
+    await loadProgress();
+    if (fresh && !app.progress.carriedFrom && setKey === cfg.FLOW.open) {
+      Object.assign(app.progress, { currentIndex: app.material.warmupCount, coachDone: true, howtoSeen: true });
+      await V2S.storage.saveParticipantProgress(app.progress);
+    }
+    logEvent('flow_set', { setKey, fresh });
+  }
+
+  // Where the flow goes after the passage: Open; a reading from Settings goes back to the
+  // set it was chosen from (Basic only while Basic is not finished).
+  async function setAfterRainbow(makeUp) {
+    const { basic, open } = cfg.FLOW;
+    if (!makeUp || makeUp.returnSet !== basic) return open;
+    const record = await V2S.storage.getProgress(V2S.storage.progressKey(app.participantId, basic));
+    const h = await V2S.sentences.historyOf(app.participantId);
+    return (record && record.completed) || (h && h.basic.filter(n => n <= cfg.SETS[basic].count).length >= cfg.SETS[basic].count) ? open : basic;
+  }
+
+  // The passage is done: a break page says so and what comes next (owner, 2026-12-05:
+  // "Basic and Rainbow are done · Next: Open sentences, Part 1 of 5"), with Continue and
+  // End for today. The next set is already the one in use (a closed page comes back to it).
+  async function onRainbowFinished() {
+    const makeUp = await closeRainbow();
+    await enterSet(await setAfterRainbow(makeUp));
+    breakState.mode = 'next';
+    breakState.next = null;
+    const p = positionFor(app.progress.currentIndex);
+    const place = p.warmup ? copy.welcome.practice : copy.welcome.part(p.block, p.blocks);
+    await showBreak(makeUp ? copy.next.makeUpTitle : copy.next.flowTitle, copy.next.lead(cfg.SETS[app.setKey].label, place), null);
   }
 
   // The set's last sentence is done: asked once whether to read it (until answered).
@@ -333,23 +462,19 @@ V2S.app = (() => {
   // The last sentence (of the set, or of the passage) is done.
   async function onAllDone() {
     const ctx = V2S.session.getContext();
-    if (ctx && ctx.setKey === cfg.RAINBOW.key) {
-      app.progress.rainbow = 'done';
-      await V2S.storage.saveParticipantProgress(app.progress);
-      logEvent('rainbow_done', {});
-      leaveRainbow();
-      return showDone({ allDone: true });
-    }
+    if (ctx && ctx.setKey === cfg.RAINBOW.key) return onRainbowFinished();
     if (rainbowUnanswered()) return showRainbowAsk();
     if (readingRainbow()) {
-      // Started earlier and left: on where it was.
+      // Started earlier and left: on where it was (read to its end on another visit: done).
       try {
-        if (!(await loadRainbow())) return showDone({ allDone: true });
+        if (!(await loadRainbow())) return onRainbowFinished();
       } catch (error) {
         return showLoadError(error);
       }
       return showRecord();
     }
+    // Basic done, the passage read earlier (from Settings): on to Open, as after the passage.
+    if (ctx && ctx.setKey === cfg.FLOW.basic && !app.makeUp) return onRainbowFinished();
     return showDone({ allDone: true });
   }
   const needsPractice = () => !app.progress.coachDone && app.progress.currentIndex < app.material.warmupCount;
@@ -391,15 +516,10 @@ V2S.app = (() => {
       el('setupHint').hidden = true;
       return;
     }
-    if (cfg.SETS[app.setKey].rotation && V2S.sentences.startPart(app.setKey, value) === null) {
-      ui.setText('setupError', copy.setup.idNeedsNumber);
-      el('setupError').hidden = false;
-      el('setupHint').hidden = true;
-      return;
-    }
     el('setupError').hidden = true;
     el('setupHint').hidden = false;
-    const existing = await V2S.storage.getProgress(V2S.storage.progressKey(value, app.setKey));
+    const existing = await V2S.storage.getProgress(V2S.storage.progressKey(value, app.setKey))
+      || await V2S.storage.hasCarry(value, app.setKey) || hasReading(await V2S.sentences.historyOf(value));
     const legacy = existing ? null : await V2S.storage.findUnclaimedLegacyProgress(app.setKey);
     pendingSetup = { participantId: value, legacy };
     ui.setText('setupConfirmId', value);
@@ -449,8 +569,9 @@ V2S.app = (() => {
     if (pendingSetup.legacy && pendingSetup.useLegacy === undefined) return askLegacy();
     const useLegacy = Boolean(pendingSetup.legacy && pendingSetup.useLegacy);
     app.participantId = pendingSetup.participantId;
+    if (!useLegacy) await followFlow(app.participantId);
     const key = V2S.storage.progressKey(app.participantId, app.setKey);
-    if (!(await V2S.storage.getProgress(key))) {
+    if (!(await V2S.storage.getProgress(key)) && (useLegacy || !(await V2S.storage.hasCarry(app.participantId, app.setKey)))) {
       await V2S.storage.createParticipantProgress(app.participantId, app.setKey, useLegacy ? pendingSetup.legacy : null);
     }
     await V2S.storage.setSetting('participantId', app.participantId);
@@ -499,18 +620,20 @@ V2S.app = (() => {
     try {
       await loadMaterial();
       await loadProgress();
+      app.makeUp = await V2S.storage.getSetting(makeUpKey(), null);
+      leaveRainbow();
+      // The passage under way: Continue goes on with it. Read to its end on an earlier
+      // visit (the page closed on its last sentence): it counts, and the flow goes on.
+      if (readingRainbow() && !(await loadRainbow())) {
+        const makeUp = await closeRainbow();
+        if (makeUp) await enterSet(await setAfterRainbow(makeUp));
+      }
+      // Basic and the passage are done: Open is next (owner, 2026-12-05).
+      if (app.setKey === cfg.FLOW.basic && allDone() && !app.makeUp) await enterSet(cfg.FLOW.open);
     } catch (error) {
       return showLoadError(error);
     }
     const progress = app.progress;
-    leaveRainbow();
-    if (readingRainbow()) {
-      try {
-        await loadRainbow();   // under way: Continue goes on with it (read to its end: done)
-      } catch (error) {
-        return showLoadError(error);
-      }
-    }
     const done = allDone();
     const firstVisit = !progress.howtoSeen && !progress.coachDone && progress.currentIndex === 0;
     ui.setText('welcomeId', copy.welcome.participant(app.participantId));
@@ -566,6 +689,11 @@ V2S.app = (() => {
       if (p.blocks) segments(p.blocks, p.block - 1, p.block - 1);
       else segments(partCount(), partCount(), -1);
     }
+    // For the research team (owner, 2026-12-05), in small print: the set and the sentence's
+    // number — in Open its place in the shared reading order (the same sentence has the same
+    // number for everyone), in Basic its number in the set.
+    const number = app.recordingRainbow || progress.completed ? null : V2S.sentences.sentenceNumber(app.material, progress.currentIndex);
+    ui.setText('welcomeOverall', number ? copy.welcome.where(cfg.SETS[app.setKey].label, number) : '');
     ui.setText('welcomeStart', firstVisit ? copy.welcome.begin : todayDone(p) ? copy.today.more : copy.welcome.continue);
     el('welcomeStart').hidden = done;
     await refreshWelcomeNotice();
@@ -647,7 +775,7 @@ V2S.app = (() => {
   // 'cancel' (Esc: stays on Welcome). Nothing is pre-chosen and its answers count after
   // 1 s: the Begin / Continue press that opened it cannot answer it.
   function askSetCheck() {
-    const set = cfg.SETS[app.setKey];
+    const set = app.recordingRainbow ? cfg.RAINBOW : cfg.SETS[app.setKey];
     const name = document.createElement('p');
     name.className = 'set-name';
     name.textContent = set.label;
@@ -1318,7 +1446,7 @@ V2S.app = (() => {
   }
 
   // Parts done, as one row of segments (breaks), or one line about the parts (practice).
-  function setParts({ done, total, parts } = {}) {
+  function setParts({ done, total, parts } = {}) {   // none (null / undefined): no parts row
     const box = el('breakParts');
     const bar = el('breakPartsBar');
     bar.replaceChildren();
@@ -1358,7 +1486,7 @@ V2S.app = (() => {
     // recordings are counted.
     ui.setSentences('breakLead', folder && breakState.mode !== 'practice' ? lead : '');
     el('breakRule').hidden = true;
-    setParts(parts);
+    setParts(parts || undefined);
     // ZIP mode, practice: the parts are introduced after the practice recordings are saved.
     if (!folder && breakState.mode === 'practice') el('breakParts').hidden = true;
     el('breakSave').hidden = !folder;
@@ -1415,11 +1543,13 @@ V2S.app = (() => {
       return;
     }
     const today = !practice && breakState.mode === 'block' && breakState.todayDone;
+    // After the Rainbow Passage (owner, 2026-12-05): Continue goes on with the next set.
+    const next = breakState.mode === 'next';
     const contLabel = practice ? breakState.continueLabel : today ? copy.today.more
       : (breakState.next ? copy.breakScreen.continueTo(breakState.next) : copy.breakScreen.continue);
     const cont = { label: contLabel, action: () => showRecord() };
-    // Today's parts done: End for today is a choice of its own, under Read one more part.
-    const endToday = today ? { label: copy.breakScreen.finish, action: endFromBreak } : null;
+    // Today's parts done, or a set done: End for today is a choice of its own, under Continue.
+    const endToday = today || next ? { label: copy.breakScreen.finish, action: endFromBreak } : null;
     // Practice done. ZIP mode: saving is learnt here by doing it once (the same steps as
     // after every part), and only then the real sentences are introduced. Folder mode: the
     // screen says where every recording goes.
@@ -1542,7 +1672,7 @@ V2S.app = (() => {
 
   async function saveZipFromBreak() {
     if (zipSaving) return;
-    const label = breakState.mode === 'block' ? `part${String(breakState.block).padStart(2, '0')}` : breakState.mode === 'practice' ? 'practice' : 'saved';
+    const label = breakState.mode === 'block' ? `part${String(breakState.block).padStart(2, '0')}` : breakState.mode === 'practice' ? 'practice' : breakState.mode === 'next' ? 'rainbow' : 'saved';
     setBreakBusy(true);
     const result = await runZipSave(label, (done, total) => {
       if (done === null) {
@@ -2087,6 +2217,7 @@ V2S.app = (() => {
       leaveRainbow();
       await showWelcome();
     },
+    followFlow,
     setParticipant: async participantId => {
       await saveParticipantPrefs();
       app.participantId = participantId;
@@ -2124,9 +2255,27 @@ V2S.app = (() => {
       showSetup();
       return true;
     },
+    // Settings → Sentence set: Basic or Open (a reading of the Rainbow Passage from Settings
+    // that is under way stops; what it recorded is kept).
     setSetKey: async setKey => {
       app.setKey = setKey;
       await V2S.storage.setSetting('setKey', setKey);
+      if (app.participantId) await V2S.storage.setSetting(makeUpKey(), null);
+      app.makeUp = null;
+    },
+    // Settings → Sentence set → Rainbow (owner, 2026-12-05): the passage on its own, from its
+    // first sentence (again, if it was read before on this device); then back to this set.
+    readRainbow: async () => {
+      const returnSet = app.makeUp ? app.makeUp.returnSet : app.setKey;
+      const key = V2S.storage.progressKey(app.participantId, cfg.RAINBOW.key);
+      const progress = await V2S.storage.getProgress(key);
+      if (progress && progress.completed) {
+        Object.assign(progress, { currentIndex: 0, completed: false, completedAt: null, afterSet: cfg.FLOW.basic });
+        await V2S.storage.saveParticipantProgress(progress);
+      }
+      app.makeUp = { returnSet };
+      await V2S.storage.setSetting(makeUpKey(), app.makeUp);
+      logEvent('rainbow_from_settings', { returnSet });
     },
     // Settings → Rainbow Passage → Ask the question again (a wrong answer): the next start
     // asks it; the passage's recordings and its place are kept.

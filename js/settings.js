@@ -414,14 +414,21 @@ V2S.settings = (() => {
   // skipped, Clear progress, plus switching participant and the held-press limit.
   function progressPage() {
     const state = api.state();
-    const setSelect = select('setSentenceSet', Object.entries(cfg.SETS).map(([key, set]) => [key, set.label]), state.setKey);
+    // Basic, the Rainbow Passage on its own (for a participant who missed it), Open (owner,
+    // 2026-12-05). The flow moves on by itself; this is for the research team.
+    const { basic, open } = cfg.FLOW;
+    const choices = [[basic, cfg.SETS[basic].label], [cfg.RAINBOW.key, cfg.RAINBOW.label], [open, cfg.SETS[open].label]];
+    const current = state.recordingRainbow ? cfg.RAINBOW.key : state.setKey;
+    const setSelect = select('setSentenceSet', choices, current);
     setSelect.addEventListener('change', async () => {
-      if (setSelect.value === state.setKey) return;
-      if (!(await V2S.ui.confirm({ title: t.set, body: t.setConfirm }))) {
-        setSelect.value = state.setKey;
+      if (setSelect.value === current) return;
+      const rainbow = setSelect.value === cfg.RAINBOW.key;
+      if (!(await V2S.ui.confirm({ title: t.set, body: rainbow ? t.rainbowConfirmRead : t.setConfirm }))) {
+        setSelect.value = current;
         return;
       }
-      await api.setSetKey(setSelect.value);
+      if (rainbow) await api.readRainbow();
+      else await api.setSetKey(setSelect.value);
       logEvent('settings_set', { setKey: setSelect.value });
       close();
       await api.restartSession();
@@ -432,7 +439,7 @@ V2S.settings = (() => {
         value(t.participantId, state.participantId),
         value(t.position, describePosition(state, true)),
         control(t.set, setSelect)
-      ], { foot: Object.values(cfg.SETS).map(set => `${set.label}: ${set.about}.`).join(' '), id: 'settingsProgressStatus' })
+      ], { foot: [cfg.SETS[basic], cfg.RAINBOW, cfg.SETS[open]].map(set => `${set.label}: ${set.about}.`).join(' '), id: 'settingsProgressStatus' })
     ];
     // Moving around acts on what is being recorded (with the passage under way, its sentences).
     const list = activeList(state);
@@ -516,8 +523,11 @@ V2S.settings = (() => {
     if (!answer || answer.action !== 'ok') return;
     const id = String(answer.value || '').trim().toUpperCase();
     if (!/^[A-Z0-9][A-Z0-9_-]{0,23}$/.test(id)) return V2S.ui.alert(t.switchParticipant.replace('…', ''), t.switchInvalid);
+    await api.followFlow(id);   // with a reading history: the set the flow is at
     const key = V2S.storage.progressKey(id, state.setKey);
-    if (!(await V2S.storage.getProgress(key))) await V2S.storage.createParticipantProgress(id, state.setKey, null);
+    if (!(await V2S.storage.getProgress(key)) && !(await V2S.storage.hasCarry(id, state.setKey))) {
+      await V2S.storage.createParticipantProgress(id, state.setKey, null);
+    }
     await api.setParticipant(id);
     logEvent('settings_switch_participant', { participantId: id });
     close();
