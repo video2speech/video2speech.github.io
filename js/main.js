@@ -692,8 +692,7 @@ V2S.app = (() => {
     // For the research team (owner, 2026-12-05), in small print: the set and the sentence's
     // number — in Open its place in the shared reading order (the same sentence has the same
     // number for everyone), in Basic its number in the set.
-    const number = app.recordingRainbow || progress.completed ? null : V2S.sentences.sentenceNumber(app.material, progress.currentIndex);
-    ui.setText('welcomeOverall', number ? copy.welcome.where(cfg.SETS[app.setKey].label, number) : '');
+    ui.setText('welcomeOverall', checkCode() || '');
     ui.setText('welcomeStart', firstVisit ? copy.welcome.begin : todayDone(p) ? copy.today.more : copy.welcome.continue);
     el('welcomeStart').hidden = done;
     await refreshWelcomeNotice();
@@ -769,32 +768,68 @@ V2S.app = (() => {
     }
   }
 
-  // Before every session: the set's name, and where this participant is (as on Welcome:
-  // never the size of the whole set).
-  // Resolves 'yes', 'change' (Settings → Sentences & progress, where the set is chosen) or
-  // 'cancel' (Esc: stays on Welcome). Nothing is pre-chosen and its answers count after
-  // 1 s: the Begin / Continue press that opened it cannot answer it.
-  function askSetCheck() {
-    const set = app.recordingRainbow ? cfg.RAINBOW : cfg.SETS[app.setKey];
-    const name = document.createElement('p');
-    name.className = 'set-name';
-    name.textContent = set.label;
-    const where = el('welcomePart').textContent;
-    logEvent('set_check_shown', { setKey: app.setKey });
-    return ui.dialog({
+  // The check code (owner, 2026-12-14): the participant and the next sentence — "SEMG3 ·
+  // Open 479" (Open: its place in the shared order, the same sentence for everyone),
+  // "SEMG4 · Basic 153" (its number in Basic), "SEMG2 · Rainbow 1", "P017 · Practice".
+  // Null when everything is recorded.
+  function checkCode() {
+    const id = app.participantId;
+    if (!id || !app.progress) return null;
+    if (app.recordingRainbow && app.rainbow) {
+      return copy.welcome.code(id, copy.welcome.place('Rainbow', app.rainbow.progress.currentIndex + 1));
+    }
+    if (allDone()) return null;
+    if (rainbowAhead()) return copy.welcome.code(id, copy.welcome.place('Rainbow', 1));
+    if (app.progress.currentIndex < app.material.warmupCount) return copy.welcome.code(id, copy.welcome.practice);
+    const number = V2S.sentences.sentenceNumber(app.material, app.progress.currentIndex);
+    return copy.welcome.code(id, copy.welcome.place(cfg.SETS[app.setKey].label, number));
+  }
+  // The sentence the next session starts with.
+  const nextSentence = () => (app.recordingRainbow && app.rainbow
+    ? app.rainbow.material.all[app.rainbow.progress.currentIndex]
+    : app.material.all[app.progress.currentIndex]);
+
+  // Before every session, for the experimenter: the check code, big, to compare with the
+  // sheet; the first sentence; the reading history this device has. Resolves 'yes',
+  // 'change' (Not correct → Open Settings) or 'cancel' (Esc, or Not correct → OK: stays on
+  // Welcome). Nothing is pre-chosen and its answers count after 1 s: the Begin / Continue
+  // press that opened it cannot answer it.
+  async function askSetCheck() {
+    const code = checkCode();
+    const big = document.createElement('p');
+    big.className = 'set-name check-code';
+    big.textContent = code;
+    const history = await V2S.sentences.loadHistory();
+    const known = Boolean(await V2S.sentences.historyOf(app.participantId));
+    const facts = document.createElement('p');
+    facts.className = 'check-facts';
+    facts.append(copy.setCheck.first(nextSentence()), document.createElement('br'), copy.setCheck.history(history.updated, known));
+    logEvent('set_check_shown', { setKey: app.setKey, code });
+    const answer = await ui.dialog({
       title: copy.setCheck.title,
-      body: [name, copy.setCheck.place(copy.welcome.participant(app.participantId), where)],
+      body: [big, facts],
       actions: [
         { label: copy.setCheck.yes, value: 'yes', variant: 'go' },
-        { label: copy.setCheck.change, value: 'change', variant: 'plain' }
+        { label: copy.setCheck.no, value: 'no', variant: 'plain' }
       ],
       dismissValue: 'cancel',
       focus: false,
       armMs: cfg.ANSWER_ARM_MS
-    }).then(answer => {
-      logEvent('set_check', { setKey: app.setKey, answer });
-      return answer;
     });
+    logEvent('set_check', { setKey: app.setKey, code, answer });
+    if (answer !== 'no') return answer;
+    // Not correct: nothing is recorded; the study lead decides (Settings stays at hand).
+    const next = await ui.dialog({
+      title: copy.setCheck.wrongTitle,
+      body: [copy.setCheck.wrongBody(code)],
+      actions: [
+        { label: copy.setCheck.ok, value: 'cancel', variant: 'go' },
+        { label: copy.setCheck.settings, value: 'change', variant: 'plain' }
+      ],
+      dismissValue: 'cancel'
+    });
+    logEvent('set_check_wrong', { code, next });
+    return next;
   }
 
   // ---------- folder permission screen ----------
@@ -1816,6 +1851,10 @@ V2S.app = (() => {
     V2S.session.stop();
     app.doneAll = Boolean(allDone);
     ui.setText('doneTitle', allDone ? copy.done.allTitle : copy.done.finishTitle);
+    // The last sentence recorded on this device, for the experimenter's note (owner,
+    // 2026-12-14). Not where the next session starts: QC may take sentences out.
+    const last = await V2S.storage.getSetting(`lastRecorded:${app.participantId}`, null);
+    ui.setText('doneNext', last && last.number ? copy.done.last(copy.welcome.code(app.participantId, copy.welcome.place(last.label, last.number))) : '');
     ui.setText('doneBody', '');
     setDoneBadge('wait');
     ui.setText('doneAgain', copy.done.again);

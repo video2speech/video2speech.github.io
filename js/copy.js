@@ -116,8 +116,11 @@ V2S.copy = {
     saveNow: 'Save now',
     partsDone: (n, total) => `${n} of ${total} parts done`,
     sentenceOf: (n, total) => `Sentence ${n} of ${total}`,
-    // Small print for the research team: "Open · Sentence 351" (owner, 2026-12-05).
-    where: (set, n) => `${set} · Sentence ${n}`
+    // The check code for the research team (owner, 2026-12-05/14): who and where, in one
+    // form everywhere (Welcome, the check before recording, the end of a session) and on
+    // the experimenters' sheet: "SEMG3 · Open 479", "SEMG2 · Rainbow 1", "P017 · Practice".
+    code: (id, place) => `${id} · ${place}`,
+    place: (set, n) => `${set} ${n}`
   },
 
   // After the Rainbow Passage (owner, 2026-12-05): what is done, and what comes next.
@@ -136,11 +139,18 @@ V2S.copy = {
   },
 
   // Before every session (owner, 2026-10-21): is this the right sentence set?
+  // Before every session, for the experimenter (owner, 2026-12-14): the check code, to be
+  // compared with the sheet.
   setCheck: {
-    title: 'Is this the right sentence set?',
-    place: (participant, where) => `${participant} · ${where}`,
-    yes: 'Yes, start',
-    change: 'Change sentence set'
+    title: 'Check before recording',
+    first: sentence => `First sentence: “${sentence}”`,
+    history: (date, known) => `Reading history: ${date || 'none'}${known ? '' : ' · not in it (new participant)'}`,
+    yes: 'Correct, start',
+    no: 'Not correct',
+    wrongTitle: 'Do not record',
+    wrongBody: code => `Tell the study lead what this check shows: ${code}.`,
+    ok: 'OK',
+    settings: 'Open Settings'
   },
 
   folder: {
@@ -436,7 +446,10 @@ V2S.copy = {
     savedFolder: name => `All recordings are saved in “${name}”.`,
     savedZip: 'All recordings are saved.',
     save: 'Save recordings',
-    again: 'Record more'
+    again: 'Record more',
+    // For the experimenter's note (owner, 2026-12-14): what was recorded — not where the
+    // next session starts (QC may take sentences out, to be read again).
+    last: code => `Last recorded: ${code}`
   },
 
   error: {

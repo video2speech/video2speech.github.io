@@ -513,6 +513,11 @@ body.has-dialog .screens, body.has-dialog .topbar { filter: saturate(0); opacity
 .dialog-body .field { text-align: left; }
 /* The sentence set asked about before each session: its name stands out. */
 .dialog-body .set-name { font-size: 24px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+/* The check before recording (owner, 2026-12-14): the check code is the one thing to read,
+   compared with the experimenter's sheet; the facts under it are quiet. */
+.dialog-body .check-code { font-size: 28px; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.dialog-body .check-facts { font-size: 15px; line-height: 1.5; color: var(--ink-3); }
+.done-next { margin-top: var(--s4); }
 .dialog-actions { display: grid; gap: var(--s3); margin-top: var(--s5); }
 /* a text answer under the main one keeps 24 px (a slip must not press it) */
 .dialog-actions .dialog-link { margin-top: var(--s3); }

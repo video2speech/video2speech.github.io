@@ -1105,6 +1105,14 @@ V2S.session = (() => {
         const id = await V2S.storage.commitTake(record, progressSnapshot, replaced);
         // The session folder stays the same while takes keep coming (main.js sessionFolder).
         if (sessionFolder) V2S.storage.setSetting(`session:${participantId}`, { folder: sessionFolder, at: Date.now() }).catch(() => {});
+        // The last sentence recorded on this device, for the experimenter's note at the end
+        // (owner, 2026-12-14): what was recorded, not where the next session starts (QC
+        // may take sentences out, to be read again).
+        if (usable && metadata.phase === 'formal') {
+          const label = setKey === cfg.RAINBOW.key ? cfg.RAINBOW.label : (cfg.SETS[setKey] || {}).label || setKey;
+          const number = metadata.orderPosition || metadata.position;
+          V2S.storage.setSetting(`lastRecorded:${participantId}`, { label, number, at: Date.now() }).catch(() => {});
+        }
         storeFailures = 0;
         quotaHit = false;
         logEvent('take_saved', { index: current.index, status, fileName, qc: qc.code, speechMs: qc.metrics.speechMs, replaces: replaced && replaced.fileName });

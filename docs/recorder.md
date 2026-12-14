@@ -37,9 +37,10 @@ it. Problems show as an amber notice right above the main button.
      sentences, "Part X of 7") → **the Rainbow Passage** → **Open** (`open-vocab-v4`). A new
      device starts with Basic. Patients and helpers see only the names Basic, Rainbow and
      Open, never a file name or version; file names and sidecars keep the keys.
-   - In small print under the place: the set and the sentence's number, e.g. "Open ·
-     Sentence 351" — in Open its place in the shared reading order (the same number is the
-     same sentence for everyone), in Basic its number in the set.
+   - In small print under the place: the **check code** (owner, 2026-12-14), the
+     participant and the next sentence in one form — "SEMG3 · Open 479" (Open: its place in
+     the shared reading order, the same number is the same sentence for everyone), "SEMG4 ·
+     Basic 153" (its number in Basic), "SEMG2 · Rainbow 1", "P017 · Practice".
    - **Open** (`open-vocab-v4`, since 2026-12-06): v3.4 with its 174 repeated short lines
      replaced in place, so no sentence comes twice (`material_design/open-vocab-v4/`). One
      reading order for everyone: lines 1-350, parts 34-40, 41-200, 8-33 (no rotation by
@@ -69,9 +70,17 @@ it. Problems show as an amber notice right above the main button.
      on the device (Settings) stand until the next history. File names keep the line of
      10,000; sidecars keep `materialLine`, `position` (their own order) and `orderPosition`
      (the shared order).
-   - **The experimenter**, before recording: the Welcome small print ("Basic · Sentence
-     N" / "Open · Sentence N", or "Rainbow Passage") must match the confirmed table for
-     this participant. If not, stop and tell the owner; do not record.
+   - **The experimenter**, before recording: Begin / Continue opens **Check before
+     recording** (every session): the check code, large; under it, quietly, the first
+     sentence and the reading history this device has ("Reading history: 2026-12-07", or
+     "… · not in it (new participant)"). **Correct, start** goes on; **Not correct** shows
+     "Do not record — tell the study lead what this check shows: <code>", with OK (back to
+     Welcome) or Open Settings. The code must match the experimenters' sheet (the table the
+     owner confirmed after QC).
+   - The end of a session shows **Last recorded: SEMG3 · Open 811** (the last sentence
+     recorded on this device), for the experimenter's note. It is what was recorded, not
+     where the next session starts: QC may take sentences out, and the next start is the one
+     in the next confirmed table.
    - A device on `open-vocab-v3.3` or `open-vocab-v3.4` moves to Open (v4) when the page
      opens; a set no longer offered falls back to Basic. A participant's v3.4 progress goes
      on in v4 at the same place in the shared order, with today's part count; the
