@@ -67,7 +67,12 @@ it. Problems show as an amber notice right above the main button.
      done. Once per
      new history a device's place follows it, unless the device has read past everything
      in the history (a second visit the same day): then its own place stands. Moves made
-     on the device (Settings) stand until the next history. File names keep the line of
+     on the device (Settings) stand until the next history. The same holds for which set
+     opens: once per new history, also when the page opens with a remembered ID, the set
+     follows the history (2026-12-14: SEMG4's Chrome had finished Basic and the passage
+     on 2026-12-03 and opened Open 1, but QC had taken 8 Basic takes out — it now opens
+     Basic 153). A device's "Basic finished" counts only if the device read past the
+     history. File names keep the line of
      10,000; sidecars keep `materialLine`, `position` (their own order) and `orderPosition`
      (the shared order).
    - **The experimenter**, before recording: Begin / Continue opens **Check before

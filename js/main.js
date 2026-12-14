@@ -251,28 +251,47 @@ V2S.app = (() => {
       }
     }
     if (basic && h.rainbow) record.rainbow = 'done';
+    // The history says the passage is not read (QC took it out): it is read again.
+    if (basic && !h.rainbow && followed === 'history' && record.rainbow === 'done') {
+      delete record.rainbow;
+      const passage = await V2S.storage.getProgress(V2S.storage.progressKey(app.participantId, cfg.RAINBOW.key));
+      if (passage) {
+        Object.assign(passage, { currentIndex: 0, completed: false, completedAt: null });
+        await V2S.storage.saveParticipantProgress(passage);
+      }
+    }
     record.currentIndex = Math.max(Number(record.currentIndex) || 0, w);   // no Practice again
     Object.assign(record, { coachDone: true, howtoSeen: true, resumeIndex: null, historyAt: stamp });
     logEvent('history_applied', { setKey: app.setKey, updated: h.updated, followed, readMax, deviceLast, from, toIndex: record.currentIndex, completed: Boolean(record.completed) });
     return true;
   }
 
-  // Entering an ID (Set up, Settings → Switch participant): with a history, the set the
-  // flow is at — Basic until it and the Rainbow Passage are read (here or in the history),
-  // then Open. Without one, the set stays as it is.
-  async function followFlow(participantId) {
+  // With a history, the set the flow is at — Basic until it and the Rainbow Passage are
+  // read, then Open — on entering an ID (Set up, Settings → Switch participant) and, once
+  // per new history, when the page opens with an ID it remembers (`once`). As for the
+  // place: the history decides, unless this device read Basic further than anything in it
+  // (QC may take out sentences a device has recorded: they are read again; owner,
+  // 2026-12-14). Without a history, the set stays as it is.
+  async function followFlow(participantId, { once = false } = {}) {
     const h = await V2S.sentences.historyOf(participantId);
     if (!hasReading(h)) return;
+    const stamp = String(h.updated || 'history');
+    const flowKey = `flowAt:${participantId}`;
+    if (once && (await V2S.storage.getSetting(flowKey, null)) === stamp) return;
     const { basic, open } = cfg.FLOW;
     if (![basic, open].includes(app.setKey)) return;
+    const count = cfg.SETS[basic].count;
+    const read = h.basic.filter(n => n <= count);
     const record = await V2S.storage.getProgress(V2S.storage.progressKey(participantId, basic));
-    const basicDone = Boolean(record && record.completed) || h.basic.filter(n => n <= cfg.SETS[basic].count).length >= cfg.SETS[basic].count;
-    const rainbowDone = Boolean(record && record.rainbow === 'done') || h.rainbow;
+    const deviceAhead = Boolean(record && record.completed) && Math.max(0, ...read) < count;
+    const basicDone = read.length >= count || deviceAhead;
+    const rainbowDone = h.rainbow || (deviceAhead && record.rainbow === 'done');
     const setKey = basicDone && rainbowDone ? open : basic;
+    await V2S.storage.setSetting(flowKey, stamp);
     if (setKey === app.setKey) return;
     app.setKey = setKey;
     await V2S.storage.setSetting('setKey', setKey);
-    logEvent('flow_from_history', { participantId, setKey });
+    logEvent('flow_from_history', { participantId, setKey, once });
   }
 
   // Recordings not saved anywhere yet (ZIP backup copies do not count).
@@ -618,6 +637,8 @@ V2S.app = (() => {
     V2S.input.setEnabled(false);
     ui.show('loading');
     try {
+      // A new history: the set the flow is at (not while the passage is read from Settings).
+      if (app.participantId && !(await V2S.storage.getSetting(makeUpKey(), null))) await followFlow(app.participantId, { once: true });
       await loadMaterial();
       await loadProgress();
       app.makeUp = await V2S.storage.getSetting(makeUpKey(), null);

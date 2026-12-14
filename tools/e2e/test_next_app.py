@@ -3391,6 +3391,50 @@ async def s_history(pw, base):
     return c.done()
 
 
+async def s_history_device(pw, base):
+    c = Checks('Reading history on a device that remembers the ID (owner, 2026-12-14): a new history puts it where the flow is — QC took out sentences this device recorded, so they are read again, even when the device had finished Basic and the passage')
+    browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
+    gaps = [153, 155, 156, 158, 195, 248, 249, 304]
+    store = {'h': {'updated': 'd1', 'participants': {
+        'H5': {'basic': [n for n in range(1, 351) if n not in gaps], 'rainbow': True, 'open': []},
+        'H6': {'basic': list(range(1, 351)), 'rainbow': False, 'open': []}}}}
+    await history_route(page, store)
+    await page.goto(next_url(base))
+    await page.wait_for_selector('#screen-setup:not([hidden])', timeout=15000)
+    # As the owner's Chrome was: H5 remembered, Open chosen, Basic and the passage finished here.
+    seed = """async ([id, open]) => {
+      const now = new Date().toISOString();
+      const base = { participantId: id, repetitionCount: 1, round: 1, tutorialTakes: 0, coachDone: true, howtoSeen: true, takeCounts: {}, usable: {}, createdAt: now, timestamp: now };
+      await V2S.storage.saveParticipantProgress({ ...base, sentenceSet: id + '::50words_350sentences', set: '50words_350sentences', currentIndex: 354, completed: true, completedAt: now, rainbow: 'done' });
+      await V2S.storage.saveParticipantProgress({ ...base, sentenceSet: id + '::rainbow', set: 'rainbow', currentIndex: 5, completed: true, completedAt: now, afterSet: '50words_350sentences' });
+      await V2S.storage.setSetting('participantId', id);
+      await V2S.storage.setSetting('setKey', open);
+      await V2S.storage.setSetting('saveMode', 'zip');
+    }"""
+    await page.evaluate(seed, ['H5', OPEN])
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    n = await page.evaluate('V2S.app.state().material.formalCount')
+    c.check(v['set'] == await page.evaluate('V2S.config.FLOW.basic') and v['line'] == 153 and n == 8 and v['overall'] == 'H5 · Basic 153',
+            'H5 (as SEMG4 on the owner\'s Chrome): Basic, the 8 QC took out, from 153 — not Open', (v, n))
+    # Chosen in Settings afterwards: stays until the next history.
+    await page.evaluate("V2S.storage.setSetting('setKey', arguments[0])".replace('arguments[0]', repr(OPEN)))
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['set'] == OPEN, 'a set chosen on the device afterwards stands until the next history', v['set'])
+    # H6: the history has Basic but not the passage (QC took it out): the passage again.
+    await page.evaluate(seed, ['H6', OPEN])
+    await page.reload()
+    await page.wait_for_selector('#screen-welcome:not([hidden])', timeout=15000)
+    v = await welcome_view(page)
+    c.check(v['rainbow'] and v['overall'] == 'H6 · Rainbow 1', 'H6: the passage again, from its first sentence (H6 · Rainbow 1)', v)
+    c.check(not errors, 'no page errors', errors)
+    await browser.close()
+    return c.done()
+
+
 async def s_carry(pw, base):
     c = Checks('v3.4 -> v4 on a device (owner, 2026-12-06): Open progress goes on at the same place in the shared order, with today\'s part count; the bookkeeping of sentences whose words are unchanged goes with them')
     browser, _, page, errors = await launch(pw, audio='speech', init_scripts=[FAST, NO_PICKERS], engine=ENGINE)
@@ -3569,6 +3613,7 @@ SCENARIOS = {
     'set_check': s_set_check,
     'already_read': s_already_read,
     'history': s_history,
+    'history_device': s_history_device,
     'carry': s_carry,
     'daily': s_daily,
 }

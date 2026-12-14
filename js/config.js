@@ -3,8 +3,8 @@
 window.V2S = window.V2S || {};
 
 V2S.config = Object.freeze({
-  APP_VERSION: '236',
-  MATERIAL_VERSION: 'materials_v236',
+  APP_VERSION: '237',
+  MATERIAL_VERSION: 'materials_v237',
 
   WARMUP_FILE: 'newset/aac_extra_5_sentences.txt',
   WARMUP_COUNT: 5,
